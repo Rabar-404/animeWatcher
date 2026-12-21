@@ -54,6 +54,26 @@ export async function fetchCatalog(signal) {
   return payload;
 }
 
+export async function fetchRecommendations(signal) {
+  const payload = await requestJson("/api/recommendations", { signal });
+  if (!Array.isArray(payload.items) || !payload.meta) {
+    throw new CatalogApiError(
+      "The recommendation service returned an unexpected response.",
+    );
+  }
+  return payload;
+}
+
+export async function fetchCatalogArchive(signal) {
+  const payload = await requestJson("/api/catalog", { signal });
+  if (!Array.isArray(payload.items) || !payload.meta) {
+    throw new CatalogApiError(
+      "The full catalog service returned an unexpected response.",
+    );
+  }
+  return payload;
+}
+
 export async function fetchLibrary(signal) {
   const payload = await requestJson("/api/library", { signal });
   if (

@@ -29,12 +29,6 @@ export default function Hero({ items, meta }) {
           <em>in motion.</em>
         </h1>
 
-        <p className="hero-lede">
-          Every series and premiere currently listed in the{" "}
-          <span lang="zh-Hans-CN">一周更新</span> tab — a complete, cover-to-episode
-          index of what just landed.
-        </p>
-
         <dl className="hero-stats">
           <div>
             <dt>Listings</dt>
@@ -86,4 +80,3 @@ export default function Hero({ items, meta }) {
     </section>
   );
 }
-

@@ -17,6 +17,7 @@ import {
   resolveStream,
 } from "../api.js";
 import { formatTimestamp, stripProtocol } from "../lib/catalog.js";
+import { episodeProgressKey } from "../lib/watchProgress.js";
 import Poster from "./Poster.jsx";
 import SitePlayer from "./SitePlayer.jsx";
 
@@ -45,6 +46,62 @@ function isPlainLeftClick(event) {
     !event.shiftKey &&
     !event.altKey
   );
+}
+
+function chooseInitialSelection(
+  sources,
+  defaultSourceId,
+  requestedEpisode,
+  requestedSourceId,
+) {
+  const preferred =
+    sources.find((source) => source.source_id === defaultSourceId) ||
+    sources[0] ||
+    null;
+  const requestedSource =
+    requestedSourceId != null && requestedSourceId !== ""
+      ? sources.find(
+          (source) => String(source.source_id) === String(requestedSourceId),
+        ) || null
+      : null;
+  const episodeNumber =
+    requestedEpisode != null && requestedEpisode !== ""
+      ? Number(requestedEpisode)
+      : null;
+  const hasEpisode = (source) =>
+    Number.isFinite(episodeNumber) &&
+    Boolean(
+      source?.episodes?.some(
+        (episode) => Number(episode.number) === episodeNumber,
+      ),
+    );
+
+  let source = preferred;
+  let episode = preferred?.episodes?.length
+    ? preferred.episodes[preferred.episodes.length - 1].number
+    : null;
+
+  if (Number.isFinite(episodeNumber)) {
+    if (requestedSource && hasEpisode(requestedSource)) {
+      source = requestedSource;
+      episode = episodeNumber;
+    } else {
+      const fallbackSource = hasEpisode(preferred)
+        ? preferred
+        : sources.find((candidate) => hasEpisode(candidate));
+      if (fallbackSource) {
+        source = fallbackSource;
+        episode = episodeNumber;
+      }
+    }
+  } else if (requestedSource) {
+    source = requestedSource;
+    episode = requestedSource.episodes?.length
+      ? requestedSource.episodes[requestedSource.episodes.length - 1].number
+      : null;
+  }
+
+  return { source, episode };
 }
 
 function DetailLoading({ title }) {
@@ -90,6 +147,8 @@ function DetailError({ message, onRetry, onGoHome }) {
 
 export default function AnimeDetailPage({
   animeId,
+  initialEpisode = null,
+  initialSourceId = null,
   catalogItem,
   starredIds,
   pendingStars,
@@ -129,17 +188,15 @@ export default function AnimeDetailPage({
         if (ignore) return;
         setDetailState({ status: "ready", data, error: null });
         const sources = data.sources || [];
-        const initialSource =
-          sources.find(
-            (source) => source.source_id === data.default_source_id,
-          ) ||
-          sources[0] ||
-          null;
+        const { source: initialSource, episode: initialEpisodeNumber } =
+          chooseInitialSelection(
+            sources,
+            data.default_source_id,
+            initialEpisode,
+            initialSourceId,
+          );
         setSelectedSourceId(initialSource?.source_id ?? null);
-        setActiveEpisode(
-          initialSource?.episodes?.[initialSource.episodes.length - 1]?.number ??
-            null,
-        );
+        setActiveEpisode(initialEpisodeNumber ?? null);
         setSelectedEpisodes(new Set());
         setDownloadNotice(null);
         setWatchRetry(0);
@@ -174,7 +231,7 @@ export default function AnimeDetailPage({
       ignore = true;
       controller.abort();
     };
-  }, [animeId, reloadToken]);
+  }, [animeId, initialEpisode, initialSourceId, reloadToken]);
 
   const detail = detailState.data;
   const detailTitle = detail?.anime?.title || catalogItem?.title || "";
@@ -490,7 +547,7 @@ export default function AnimeDetailPage({
             <span className="detail-mobile-toggle__text">
               <span className="detail-mobile-toggle__kicker">Anime info</span>
               <span className="detail-mobile-toggle__label">
-                Photo, introduction &amp; details
+                Introduction
               </span>
             </span>
           </button>
@@ -587,6 +644,17 @@ export default function AnimeDetailPage({
                     poster={anime.cover_url || undefined}
                     hls={watchState.isHls}
                     autoPlay
+                    progressKey={episodeProgressKey(animeId, activeEpisode)}
+                    historyInfo={{
+                      animeId: String(animeId),
+                      animeTitle: anime.title,
+                      episode: activeEpisode,
+                      episodeLabel: activeLabel,
+                      coverUrl: anime.cover_url || "",
+                      sourceId: selectedSourceId,
+                      sourceName: activeSourceName,
+                      sourceBadge: activeSourceBadge,
+                    }}
                   />
                 )}
                 {watchState.status === "loading" && (

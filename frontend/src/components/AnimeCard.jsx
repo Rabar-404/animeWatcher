@@ -14,6 +14,7 @@ export default function AnimeCard({
   starBusy = false,
   onToggleStar,
   onOpenAnime,
+  meta = "",
 }) {
   const episode = displayEpisode(item.episode) || "—";
   const kind = classifyEpisode(item.episode);
@@ -65,6 +66,7 @@ export default function AnimeCard({
         <div className="anime-card__body">
           {animeId && <p className="anime-card__id">No. {animeId}</p>}
           <h3 className="anime-card__title">{item.title}</h3>
+          {meta && <p className="anime-card__meta">{meta}</p>}
         </div>
       </a>
       <StarToggle

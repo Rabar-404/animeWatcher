@@ -24,6 +24,7 @@ import {
   formatTimestamp,
   getAnimeId,
 } from "../lib/catalog.js";
+import { episodeProgressKey } from "../lib/watchProgress.js";
 import Poster from "./Poster.jsx";
 import SitePlayer from "./SitePlayer.jsx";
 
@@ -1003,6 +1004,20 @@ export default function DownloadsPage({
                   poster={selectedAnime.cover_url || undefined}
                   title={`${selectedAnime.title} — ${episodeLabel(selectedEpisode)}`}
                   className="downloads-site-player"
+                  progressKey={episodeProgressKey(
+                    selectedAnime.anime_id,
+                    selectedEpisode.episode,
+                  )}
+                  historyInfo={{
+                    animeId: String(selectedAnime.anime_id),
+                    animeTitle: selectedAnime.title,
+                    episode: selectedEpisode.episode,
+                    episodeLabel: episodeLabel(selectedEpisode),
+                    coverUrl: selectedAnime.cover_url || "",
+                    sourceId: null,
+                    sourceName: "Downloaded",
+                    downloadJobId: selectedEpisode.job_id,
+                  }}
                 />
               </div>
               <div className="player-caption downloads-player__caption">

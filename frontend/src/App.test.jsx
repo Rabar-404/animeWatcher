@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App.jsx";
 import { THEME_STORAGE_KEY } from "./lib/theme.js";
+import { recordWatchEntry } from "./lib/watchHistory.js";
 
 const ITEMS = [
   {
@@ -45,6 +46,120 @@ const PAYLOAD = {
     ],
     source_domain: "https://www.agedm.io",
     scraped_at: "2026-12-20T17:52:20+00:00",
+  },
+};
+
+const RECOMMENDATIONS_PAYLOAD = {
+  items: [
+    {
+      title: "龙珠超 比鲁斯",
+      detail_url: "http://www.agedm.io/detail/20260336",
+      episode: "第11集",
+      cover_url: "https://img.test/1.jpg",
+      recommend_page: 1,
+      source_domain: "https://www.agedm.io",
+      scraped_at: "2026-12-21T14:19:28+00:00",
+    },
+    {
+      title: "剑姬神圣谭",
+      detail_url: "http://www.agedm.io/detail/20170037",
+      episode: "[TV 01-12]",
+      cover_url: "https://img.test/rec-2.jpg",
+      recommend_page: 1,
+      source_domain: "https://www.agedm.io",
+      scraped_at: "2026-12-21T14:19:28+00:00",
+    },
+    {
+      title: "High School D×D",
+      detail_url: "http://www.agedm.io/detail/20120039",
+      episode: "第14集(完结)",
+      cover_url: "https://img.test/rec-3.jpg",
+      recommend_page: 2,
+      source_domain: "https://www.agedm.io",
+      scraped_at: "2026-12-21T14:19:30+00:00",
+    },
+  ],
+  meta: {
+    count: 3,
+    page_count: 2,
+    pages: [
+      { page: 1, count: 2 },
+      { page: 2, count: 1 },
+    ],
+    source_domain: "https://www.agedm.io",
+    source_url: "https://www.agedm.io/recommend",
+    scraped_at: "2026-12-21T14:19:30+00:00",
+  },
+};
+
+const CATALOG_PAYLOAD = {
+  items: [
+    {
+      title: "龙珠超 比鲁斯",
+      detail_url: "http://www.agedm.io/detail/20260336",
+      episode: "第11集",
+      cover_url: "https://img.test/1.jpg",
+      catalog_page: 1,
+      catalog_rank: 1,
+      anime_type: "TV",
+      original_title: "ドラゴンボール超 ビルス",
+      alternative_titles: "Dragon Ball Super",
+      first_aired: "2026-10-11",
+      status: "连载",
+      original_creator: "鸟山明",
+      genres: "热血 战斗",
+      studio: "东映动画",
+      description: "与魔人布欧的壮烈战斗过去数年。",
+      source_domain: "https://www.agedm.io",
+      scraped_at: "2026-12-21T14:25:00+00:00",
+    },
+    {
+      title: "剑姬神圣谭",
+      detail_url: "http://www.agedm.io/detail/20170037",
+      episode: "[TV 01-12]",
+      cover_url: "https://img.test/rec-2.jpg",
+      catalog_page: 1,
+      catalog_rank: 2,
+      anime_type: "TV",
+      original_title: "ソード・オラトリア",
+      alternative_titles: "Sword Oratoria",
+      first_aired: "2017-04-14",
+      status: "完结",
+      original_creator: "大森藤ノ",
+      genres: "动作 奇幻",
+      studio: "J.C.STAFF",
+      description: "剑与魔法的地下城冒险。",
+      source_domain: "https://www.agedm.io",
+      scraped_at: "2026-12-21T14:25:00+00:00",
+    },
+    {
+      title: "紫罗兰永恒花园 剧场版",
+      detail_url: "http://www.agedm.io/detail/20180027",
+      episode: "全集",
+      cover_url: "https://img.test/rec-3.jpg",
+      catalog_page: 1,
+      catalog_rank: 3,
+      anime_type: "剧场版",
+      original_title: "劇場版 ヴァイオレット・エヴァーガーデン",
+      alternative_titles: "Violet Evergarden the Movie",
+      first_aired: "2020-09-18",
+      status: "完结",
+      original_creator: "暁佳奈",
+      genres: "剧情 治愈",
+      studio: "京都动画",
+      description: "一段关于爱的话语。",
+      source_domain: "https://www.agedm.io",
+      scraped_at: "2026-12-21T14:25:00+00:00",
+    },
+  ],
+  meta: {
+    count: 3,
+    page_count: 1,
+    years: ["2026", "2020", "2017"],
+    source_domain: "https://www.agedm.io",
+    source_url:
+      "https://www.agedm.io/catalog/all-all-all-all-all-time-1",
+    scraped_at: "2026-12-21T14:25:00+00:00",
   },
 };
 
@@ -387,6 +502,8 @@ function installApiMock({
   searchFailOnce = false,
   monitorResult = { checked: 0, new_episodes: 0, queued: 0, errors: 0 },
   starQueuedDownload = null,
+  recommendations = RECOMMENDATIONS_PAYLOAD,
+  catalogArchive = CATALOG_PAYLOAD,
 } = {}) {
   let currentLibrary = structuredClone(library);
   let currentDownloaded = structuredClone(downloadedLibrary);
@@ -450,6 +567,14 @@ function installApiMock({
         throw new TypeError("offline");
       }
       return jsonResponse(currentLibrary);
+    }
+
+    if (url === "/api/recommendations" && method === "GET") {
+      return jsonResponse(recommendations);
+    }
+
+    if (url === "/api/catalog" && method === "GET") {
+      return jsonResponse(catalogArchive);
     }
 
     const streamCacheMatch = url.match(
@@ -1088,11 +1213,11 @@ describe("Anime Watcher frontend", () => {
     expect(animeLinks[0]).not.toHaveAttribute("target");
 
     expect(
-      screen.getByRole("link", { name: /Download CSV/i }),
-    ).toHaveAttribute("href", "/api/export.csv");
+      screen.queryByRole("link", { name: /Download CSV/i }),
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: /^Source$/ }),
-    ).toHaveAttribute("href", "https://www.agedm.io");
+      screen.queryByRole("link", { name: /^Source$/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("stars and unstars an anime from its card", async () => {
@@ -1496,6 +1621,333 @@ describe("Anime Watcher frontend", () => {
     ).toBeInTheDocument();
   });
 
+  it("remembers the watched position for an episode and resumes it on reopen", async () => {
+    installApiMock();
+    const playSpy = vi
+      .spyOn(window.HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { name: /This week/i });
+
+    await user.click(
+      screen.getByRole("link", {
+        name: /龙珠超 比鲁斯 — 第11集\. View anime details/,
+      }),
+    );
+    const firstVideo = await screen.findByTitle(
+      "Watch 龙珠超 比鲁斯 — 第11集 via 无尽",
+    );
+    Object.defineProperty(firstVideo, "duration", {
+      configurable: true,
+      value: 1440,
+    });
+    fireEvent.loadedMetadata(firstVideo);
+    firstVideo.currentTime = 321;
+    fireEvent.timeUpdate(firstVideo);
+
+    const episodeGroup = screen.getByRole("group", {
+      name: "Episodes available on 无尽",
+    });
+    await user.click(within(episodeGroup).getByRole("button", { name: "第10集" }));
+    await screen.findByTitle("Watch 龙珠超 比鲁斯 — 第10集 via 无尽");
+    await user.click(within(episodeGroup).getByRole("button", { name: "第11集" }));
+
+    const reopenedVideo = await screen.findByTitle(
+      "Watch 龙珠超 比鲁斯 — 第11集 via 无尽",
+    );
+    expect(reopenedVideo).not.toBe(firstVideo);
+    expect(container.querySelectorAll("video")).toHaveLength(1);
+    Object.defineProperty(reopenedVideo, "duration", {
+      configurable: true,
+      value: 1440,
+    });
+    fireEvent.loadedMetadata(reopenedVideo);
+
+    expect(reopenedVideo.currentTime).toBe(321);
+    expect(screen.getByText("Resumed from 5:21")).toBeInTheDocument();
+    playSpy.mockRestore();
+  });
+
+  it("opens the daily recommendations page, filters picks, stars one, and opens it", async () => {
+    const fetchMock = installApiMock();
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { name: /This week/i });
+
+    await user.click(screen.getByRole("link", { name: "Recommendations" }));
+    expect(window.location.pathname).toBe("/recommendations");
+    expect(
+      await screen.findByRole("heading", {
+        name: /Picked for today/i,
+        level: 1,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Recommendations" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(
+      fetchMock.mock.calls.some(([url]) => url === "/api/recommendations"),
+    ).toBe(true);
+    expect(container.querySelectorAll(".recommend-grid .anime-card")).toHaveLength(
+      3,
+    );
+    expect(container.querySelector(".recommend-summary")).toHaveTextContent(
+      "3 picks from 2 source pages",
+    );
+
+    await user.type(
+      screen.getByRole("searchbox", { name: "Filter recommendations" }),
+      "剑姬",
+    );
+    expect(container.querySelectorAll(".recommend-grid .anime-card")).toHaveLength(
+      1,
+    );
+    expect(
+      screen.getByRole("link", {
+        name: /剑姬神圣谭 — \[TV 01-12\]\. View anime details/,
+      }),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Clear recommendation filter" }),
+    );
+    expect(container.querySelectorAll(".recommend-grid .anime-card")).toHaveLength(
+      3,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Star 龙珠超 比鲁斯" }));
+    expect(
+      await screen.findByRole("button", { name: "Unstar 龙珠超 比鲁斯" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(
+      screen.getByRole("link", {
+        name: /龙珠超 比鲁斯 — 第11集\. View anime details/,
+      }),
+    );
+    expect(window.location.pathname).toBe("/anime/20260336");
+    expect(
+      await screen.findByRole("heading", { name: "龙珠超 比鲁斯", level: 1 }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the full catalog page, searches, filters, stars, and opens a title", async () => {
+    const fetchMock = installApiMock();
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { name: /This week/i });
+
+    await user.click(screen.getByRole("link", { name: "Catalog" }));
+    expect(window.location.pathname).toBe("/catalog");
+    expect(
+      await screen.findByRole("heading", {
+        name: "Every title, one shelf.",
+        level: 1,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Catalog" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(
+      fetchMock.mock.calls.some(([url]) => url === "/api/catalog"),
+    ).toBe(true);
+    expect(container.querySelectorAll(".catalog-grid .anime-card")).toHaveLength(
+      3,
+    );
+    expect(container.querySelector(".catalog-results-head")).toHaveTextContent(
+      "3 titles in the archive · showing 1–3",
+    );
+    expect(container.querySelector(".catalog-page-indicator")).toHaveTextContent(
+      "Page 1 of 1",
+    );
+
+    const search = screen.getByRole("searchbox", {
+      name: "Search the full catalog",
+    });
+    await user.type(search, "剑姬");
+    expect(container.querySelectorAll(".catalog-grid .anime-card")).toHaveLength(
+      1,
+    );
+    expect(
+      screen.getByRole("link", {
+        name: /剑姬神圣谭 — \[TV 01-12\]\. View anime details/,
+      }),
+    ).toBeInTheDocument();
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("剑姬");
+    await user.click(
+      screen.getByRole("button", { name: "Clear catalog search" }),
+    );
+    expect(container.querySelectorAll(".catalog-grid .anime-card")).toHaveLength(
+      3,
+    );
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Filter by genre" }),
+      "奇幻",
+    );
+    expect(container.querySelectorAll(".catalog-grid .anime-card")).toHaveLength(
+      1,
+    );
+    expect(
+      new URLSearchParams(window.location.search).get("genre"),
+    ).toBe("奇幻");
+    expect(
+      container.querySelector(".catalog-results-head"),
+    ).toHaveTextContent("1 title match these filters · showing 1–1");
+
+    await user.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(container.querySelectorAll(".catalog-grid .anime-card")).toHaveLength(
+      3,
+    );
+    expect(window.location.search).toBe("");
+
+    await user.click(screen.getByRole("button", { name: "Star 龙珠超 比鲁斯" }));
+    expect(
+      await screen.findByRole("button", { name: "Unstar 龙珠超 比鲁斯" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(
+      screen.getByRole("link", {
+        name: /龙珠超 比鲁斯 — 第11集\. View anime details/,
+      }),
+    );
+    expect(window.location.pathname).toBe("/anime/20260336");
+    expect(
+      await screen.findByRole("heading", { name: "龙珠超 比鲁斯", level: 1 }),
+    ).toBeInTheDocument();
+  });
+
+  it("collapses header actions into an accessible responsive menu", async () => {
+    installApiMock();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: /This week/i });
+
+    const menu = document.getElementById("header-actions-menu");
+    expect(menu).not.toHaveClass("is-open");
+    expect(menu).toHaveTextContent("Catalog");
+    expect(menu).toHaveTextContent("Recommendations");
+    expect(menu).toHaveTextContent("Downloads");
+    expect(menu).toHaveTextContent("History");
+    expect(menu).toHaveTextContent("Search");
+    expect(menu).toHaveTextContent("Starred");
+    expect(menu).toHaveTextContent("Dark theme");
+
+    const openButton = screen.getByRole("button", {
+      name: "Open navigation menu",
+    });
+    expect(openButton).toHaveAttribute("aria-expanded", "false");
+    expect(openButton).toHaveAttribute("aria-controls", "header-actions-menu");
+
+    await user.click(openButton);
+    expect(
+      screen.getByRole("button", { name: "Close navigation menu" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(menu).toHaveClass("is-open");
+
+    await user.click(within(menu).getByRole("link", { name: "Full catalog" }));
+    expect(window.location.pathname).toBe("/catalog");
+    expect(
+      screen.getByRole("button", { name: "Open navigation menu" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(menu).not.toHaveClass("is-open");
+
+    await user.click(
+      screen.getByRole("button", { name: "Open navigation menu" }),
+    );
+    await user.keyboard("{Escape}");
+    expect(
+      screen.getByRole("button", { name: "Open navigation menu" }),
+    ).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(
+      screen.getByRole("button", { name: "Open navigation menu" }),
+    );
+    await user.click(
+      within(menu).getByRole("button", {
+        name: /Switch to (light|dark) theme/i,
+      }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Close navigation menu" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    await user.click(
+      screen.getByRole("heading", {
+        name: "Every title, one shelf.",
+        level: 1,
+      }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Open navigation menu" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(menu).not.toHaveClass("is-open");
+
+    await user.click(
+      screen.getByRole("button", { name: "Open navigation menu" }),
+    );
+    await user.click(within(menu).getByRole("button", { name: "Search all anime" }));
+    expect(window.location.pathname).toBe("/search");
+    expect(
+      screen.getByRole("button", { name: "Open navigation menu" }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("opens watch history and continues the selected episode from the record", async () => {
+    recordWatchEntry({
+      key: "20260336:1",
+      animeId: "20260336",
+      animeTitle: "龙珠超 比鲁斯",
+      episode: 1,
+      episodeLabel: "第01集",
+      coverUrl: "https://img.test/1.jpg",
+      sourceId: 4,
+      sourceName: "无尽",
+      watchedAt: Date.now(),
+      position: 120,
+      duration: 1440,
+    });
+    installApiMock();
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { name: /This week/i });
+
+    await user.click(screen.getByRole("link", { name: "History" }));
+    expect(window.location.pathname).toBe("/history");
+    expect(
+      await screen.findByRole("heading", {
+        name: "Pick up where you left off.",
+        level: 1,
+      }),
+    ).toBeInTheDocument();
+    expect(container.querySelectorAll(".history-item")).toHaveLength(1);
+    expect(screen.getByText("第01集")).toBeInTheDocument();
+    expect(
+      screen.getByRole("progressbar", {
+        name: "龙珠超 比鲁斯 watch progress",
+      }),
+    ).toHaveAttribute("aria-valuenow", "8");
+
+    await user.click(
+      screen.getByRole("link", {
+        name: "Continue watching 龙珠超 比鲁斯 — 第01集",
+      }),
+    );
+    expect(window.location.pathname).toBe("/anime/20260336");
+    expect(new URLSearchParams(window.location.search).get("episode")).toBe("1");
+    expect(new URLSearchParams(window.location.search).get("source")).toBe("4");
+    const video = await screen.findByTitle(
+      "Watch 龙珠超 比鲁斯 — 第01集 via 无尽",
+    );
+    expect(video).toBeInTheDocument();
+    expect(
+      within(
+        screen.getByRole("group", { name: "Episodes available on 无尽" }),
+      ).getByRole("button", { name: "第01集" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("shows related and recommended anime and opens a recommendation in-app", async () => {
     const fetchMock = installApiMock();
     const user = userEvent.setup();
@@ -1557,7 +2009,7 @@ describe("Anime Watcher frontend", () => {
       level: 1,
     });
     const toggle = screen.getByRole("button", {
-      name: /Photo, introduction & details/i,
+      name: /Introduction/i,
     });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveAttribute("aria-controls", "detail-hero-content");
@@ -2552,6 +3004,52 @@ describe("Anime Watcher frontend", () => {
     expect(
       screen.getByRole("heading", { name: "Your library" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows a back-to-top button after scrolling down and scrolls back to top", async () => {
+    installApiMock();
+    const user = userEvent.setup();
+    const originalScrollY = Object.getOwnPropertyDescriptor(window, "scrollY");
+    Object.defineProperty(window, "scrollY", {
+      configurable: true,
+      writable: true,
+      value: 0,
+    });
+    const scrollSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    try {
+      render(<App />);
+      await screen.findByRole("heading", { name: /This week/i });
+
+      expect(
+        screen.queryByRole("button", { name: "Back to top" }),
+      ).not.toBeInTheDocument();
+
+      window.scrollY = 640;
+      fireEvent.scroll(window);
+      const button = screen.getByRole("button", { name: "Back to top" });
+      expect(button).toHaveClass("is-visible");
+      expect(button).toHaveAttribute("tabindex", "0");
+
+      await user.click(button);
+      expect(scrollSpy).toHaveBeenCalledWith({
+        top: 0,
+        left: 0,
+        behavior: "smooth",
+      });
+
+      window.scrollY = 0;
+      fireEvent.scroll(window);
+      expect(
+        screen.queryByRole("button", { name: "Back to top" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      scrollSpy.mockRestore();
+      if (originalScrollY) {
+        Object.defineProperty(window, "scrollY", originalScrollY);
+      } else {
+        delete window.scrollY;
+      }
+    }
   });
 
   it("toggles the dark theme from the header, persists it, and restores it after a reload", async () => {

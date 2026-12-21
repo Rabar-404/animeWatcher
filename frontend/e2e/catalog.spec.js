@@ -47,7 +47,7 @@ test("loads every scraped anime and filters by day and search", async ({ page })
   expect(pageErrors).toEqual([]);
 });
 
-test("exposes the CSV download and internal detail links", async ({ page }) => {
+test("exposes internal detail links without CSV download controls", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".anime-card")).toHaveCount(147);
 
@@ -56,10 +56,8 @@ test("exposes the CSV download and internal detail links", async ({ page }) => {
   await expect(firstLink).not.toHaveAttribute("target", "_blank");
   await expect(firstLink).toContainText("No. 20260336");
 
-  const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("link", { name: /Download CSV/i }).click();
-  const download = await downloadPromise;
-  expect(download.suggestedFilename()).toBe("weekly_anime.csv");
+  await expect(page.getByRole("link", { name: /Download CSV/i })).toHaveCount(0);
+  await expect(page.locator('a[href$=".csv"]')).toHaveCount(0);
 });
 
 test("opens the anime page, switches sources and episodes, and queues selected downloads", async ({

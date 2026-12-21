@@ -32,9 +32,13 @@ import Hero from "./components/Hero.jsx";
 import FilterBar from "./components/FilterBar.jsx";
 import DaySection from "./components/DaySection.jsx";
 import Footer from "./components/Footer.jsx";
+import BackToTop from "./components/BackToTop.jsx";
 import LibraryDrawer from "./components/LibraryDrawer.jsx";
 import AnimeDetailPage from "./components/AnimeDetailPage.jsx";
 import DownloadsPage from "./components/DownloadsPage.jsx";
+import CatalogPage from "./components/CatalogPage.jsx";
+import HistoryPage from "./components/HistoryPage.jsx";
+import RecommendationsPage from "./components/RecommendationsPage.jsx";
 import SearchPage from "./components/SearchPage.jsx";
 import { EmptyState, ErrorState, LoadingState } from "./components/States.jsx";
 
@@ -46,7 +50,15 @@ function routeFromPath(
   search = window.location.search,
 ) {
   const match = pathname.match(/^\/anime\/(\d+)\/?$/);
-  if (match) return { name: "anime", animeId: match[1] };
+  if (match) {
+    const params = new URLSearchParams(search);
+    return {
+      name: "anime",
+      animeId: match[1],
+      episode: params.get("episode") || null,
+      sourceId: params.get("source") || null,
+    };
+  }
   if (pathname === "/search" || pathname === "/search/") {
     return {
       name: "search",
@@ -55,6 +67,24 @@ function routeFromPath(
   }
   if (pathname === "/downloads" || pathname === "/downloads/") {
     return { name: "downloads" };
+  }
+  if (pathname === "/history" || pathname === "/history/") {
+    return { name: "history" };
+  }
+  if (
+    pathname === "/catalog" ||
+    pathname === "/catalog/" ||
+    pathname === "/catalog/all-all-all-all-all-time-1"
+  ) {
+    return { name: "catalog" };
+  }
+  if (
+    pathname === "/recommendations" ||
+    pathname === "/recommendations/" ||
+    pathname === "/recommend" ||
+    pathname === "/recommend/"
+  ) {
+    return { name: "recommendations" };
   }
   return { name: "home" };
 }
@@ -117,7 +147,17 @@ export default function App() {
     }
   }, [navigate, route.name]);
   const openAnime = useCallback(
-    (animeId) => navigate(`/anime/${animeId}`),
+    (animeId, options = {}) => {
+      const params = new URLSearchParams();
+      if (options?.episode !== undefined && options?.episode !== null) {
+        params.set("episode", String(options.episode));
+      }
+      if (options?.sourceId !== undefined && options?.sourceId !== null) {
+        params.set("source", String(options.sourceId));
+      }
+      const query = params.toString();
+      navigate(`/anime/${animeId}${query ? `?${query}` : ""}`);
+    },
     [navigate],
   );
   const openSearch = useCallback(
@@ -129,6 +169,15 @@ export default function App() {
   );
   const openDownloads = useCallback(() => {
     navigate("/downloads");
+  }, [navigate]);
+  const openRecommendations = useCallback(() => {
+    navigate("/recommendations");
+  }, [navigate]);
+  const openCatalog = useCallback(() => {
+    navigate("/catalog");
+  }, [navigate]);
+  const openHistory = useCallback(() => {
+    navigate("/history");
   }, [navigate]);
   const toggleTheme = useCallback(() => {
     themeToggledRef.current = true;
@@ -428,12 +477,21 @@ export default function App() {
         activePage={
           route.name === "downloads"
             ? "downloads"
-            : route.name === "home"
-              ? "home"
-              : ""
+            : route.name === "history"
+              ? "history"
+              : route.name === "catalog"
+                ? "catalog"
+                : route.name === "recommendations"
+                  ? "recommendations"
+                  : route.name === "home"
+                    ? "home"
+                    : ""
         }
         onOpenLibrary={() => setLibraryOpen(true)}
         onGoHome={goHome}
+        onOpenCatalog={openCatalog}
+        onOpenHistory={openHistory}
+        onOpenRecommendations={openRecommendations}
         onOpenSearch={() => openSearch()}
         onGoDownloads={openDownloads}
         theme={theme}
@@ -457,10 +515,33 @@ export default function App() {
               library={library}
               catalogItems={items}
             />
+          ) : route.name === "history" ? (
+            <HistoryPage
+              onGoHome={goHome}
+              onNavigate={navigate}
+            />
+          ) : route.name === "catalog" ? (
+            <CatalogPage
+              onGoHome={goHome}
+              onOpenAnime={openAnime}
+              starredIds={starredIds}
+              pendingStars={pendingStars}
+              onToggleStar={handleToggleStar}
+            />
+          ) : route.name === "recommendations" ? (
+            <RecommendationsPage
+              onGoHome={goHome}
+              onOpenAnime={openAnime}
+              starredIds={starredIds}
+              pendingStars={pendingStars}
+              onToggleStar={handleToggleStar}
+            />
           ) : route.name === "anime" ? (
             <AnimeDetailPage
               key={route.animeId}
               animeId={route.animeId}
+              initialEpisode={route.episode}
+              initialSourceId={route.sourceId}
               catalogItem={items.find(
                 (item) => getAnimeId(item.detail_url) === route.animeId,
               )}
@@ -580,6 +661,8 @@ export default function App() {
       </main>
 
       {catalogState.status === "ready" && <Footer meta={meta} />}
+
+      <BackToTop />
 
       {catalogState.status === "ready" && (
         <LibraryDrawer

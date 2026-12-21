@@ -9,6 +9,17 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import {
+  clearEpisodeProgress,
+  getEpisodeProgress,
+  getResumePosition,
+  isEpisodeFinished,
+  saveEpisodeProgress,
+} from "../lib/watchProgress.js";
+import {
+  recordWatchEntry,
+  updateWatchHistoryProgress,
+} from "../lib/watchHistory.js";
 
 function isHlsSource(src) {
   return /\.m3u8(?:$|[?#])/i.test(String(src || ""));
@@ -35,6 +46,19 @@ function mediaErrorMessage(video) {
   return "The video could not be played. Try again or choose another source.";
 }
 
+function persistProgress(key, position, duration) {
+  if (!key) return;
+  if (!Number.isFinite(position) || position < 0) return;
+  if (!Number.isFinite(duration) || duration <= 0) return;
+  if (isEpisodeFinished(position, duration)) {
+    clearEpisodeProgress(key);
+    updateWatchHistoryProgress(key, { position, duration });
+    return;
+  }
+  saveEpisodeProgress(key, { position, duration });
+  updateWatchHistoryProgress(key, { position, duration });
+}
+
 export default function SitePlayer({
   src,
   title = "Video player",
@@ -42,10 +66,15 @@ export default function SitePlayer({
   hls = null,
   autoPlay = false,
   className = "",
+  progressKey = "",
+  historyInfo = null,
 }) {
   const containerRef = useRef(null);
   const videoRef = useRef(null);
   const noticeTimerRef = useRef(null);
+  const latestProgressRef = useRef({ key: "", position: 0, duration: 0 });
+  const lastProgressWriteRef = useRef({ key: "", position: -1, at: 0 });
+  const restoredProgressRef = useRef("");
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -60,6 +89,7 @@ export default function SitePlayer({
   const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
   const [notice, setNotice] = useState("");
   const [retryNonce, setRetryNonce] = useState(0);
+  const [resumedFrom, setResumedFrom] = useState(null);
 
   const isHls = hls ?? isHlsSource(src);
 
@@ -77,6 +107,10 @@ export default function SitePlayer({
     setCurrentTime(0);
     setDuration(0);
     setBufferedEnd(0);
+    setResumedFrom(null);
+    restoredProgressRef.current = "";
+    latestProgressRef.current = { key: "", position: 0, duration: 0 };
+    lastProgressWriteRef.current = { key: "", position: -1, at: 0 };
 
     const tryAutoPlay = () => {
       if (cancelled || !autoPlay) return;
@@ -240,6 +274,25 @@ export default function SitePlayer({
     }, 5200);
   }
 
+  function rememberProgress(position, duration, { immediate = false } = {}) {
+    if (!progressKey) return;
+    if (!Number.isFinite(position) || position < 0) return;
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    latestProgressRef.current = { key: progressKey, position, duration };
+    const now = Date.now();
+    const last = lastProgressWriteRef.current;
+    if (
+      !immediate &&
+      last.key === progressKey &&
+      now - last.at < 1000 &&
+      Math.floor(last.position) === Math.floor(position)
+    ) {
+      return;
+    }
+    lastProgressWriteRef.current = { key: progressKey, position, at: now };
+    persistProgress(progressKey, position, duration);
+  }
+
   function syncBuffered(video) {
     if (!video || !video.buffered || video.buffered.length === 0) return;
     setBufferedEnd(video.buffered.end(video.buffered.length - 1));
@@ -248,15 +301,49 @@ export default function SitePlayer({
   function handleLoadedMetadata() {
     const video = videoRef.current;
     if (!video) return;
-    setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+    const nextDuration = Number.isFinite(video.duration) ? video.duration : 0;
+    setDuration(nextDuration);
     syncBuffered(video);
+    if (!progressKey || nextDuration <= 0) return;
+
+    if (restoredProgressRef.current !== progressKey) {
+      restoredProgressRef.current = progressKey;
+      const entry = getEpisodeProgress(progressKey);
+      const resumeAt = getResumePosition(entry, nextDuration);
+      if (entry && resumeAt <= 0) {
+        const entryDuration = entry.duration || nextDuration;
+        if (isEpisodeFinished(entry.position, entryDuration)) {
+          clearEpisodeProgress(progressKey);
+        }
+      }
+      if (resumeAt > 0) {
+        try {
+          video.currentTime = resumeAt;
+          setCurrentTime(resumeAt);
+          setResumedFrom(resumeAt);
+        } catch {
+          // If the browser refuses the seek, fall back to playing from the top.
+          setResumedFrom(null);
+        }
+      }
+    }
+    rememberProgress(
+      Number.isFinite(video.currentTime) ? video.currentTime : 0,
+      nextDuration,
+      { immediate: true },
+    );
   }
 
   function handleTimeUpdate() {
     const video = videoRef.current;
     if (!video) return;
-    setCurrentTime(video.currentTime || 0);
+    const position = video.currentTime || 0;
+    setCurrentTime(position);
     syncBuffered(video);
+    rememberProgress(
+      position,
+      Number.isFinite(video.duration) ? video.duration : 0,
+    );
   }
 
   function handleProgress() {
@@ -264,6 +351,25 @@ export default function SitePlayer({
   }
 
   function handlePlay() {
+    const video = videoRef.current;
+    if (progressKey && historyInfo) {
+      recordWatchEntry({
+        key: progressKey,
+        animeId: historyInfo.animeId,
+        animeTitle: historyInfo.animeTitle,
+        episode: historyInfo.episode ?? null,
+        episodeLabel: historyInfo.episodeLabel || "",
+        coverUrl: historyInfo.coverUrl || "",
+        sourceId: historyInfo.sourceId ?? null,
+        sourceName: historyInfo.sourceName || "",
+        sourceBadge: historyInfo.sourceBadge || "",
+        downloadJobId: historyInfo.downloadJobId || "",
+        position:
+          video && Number.isFinite(video.currentTime) ? video.currentTime : 0,
+        duration:
+          video && Number.isFinite(video.duration) ? video.duration : 0,
+      });
+    }
     setPlaying(true);
     setLoading(false);
     setError("");
@@ -274,7 +380,13 @@ export default function SitePlayer({
     setPlaying(false);
     setControlsVisible(true);
     const video = videoRef.current;
-    if (video && video.readyState >= 2) setLoading(false);
+    if (!video) return;
+    if (video.readyState >= 2) setLoading(false);
+    rememberProgress(
+      video.currentTime || 0,
+      Number.isFinite(video.duration) ? video.duration : 0,
+      { immediate: true },
+    );
   }
 
   function handlePlaying() {
@@ -303,6 +415,42 @@ export default function SitePlayer({
   function handleSeeked() {
     const video = videoRef.current;
     setLoading(Boolean(video && video.readyState < 2));
+    if (!video) return;
+    rememberProgress(
+      video.currentTime || 0,
+      Number.isFinite(video.duration) ? video.duration : 0,
+      { immediate: true },
+    );
+  }
+
+  function handleEnded() {
+    handlePause();
+    clearEpisodeProgress(progressKey);
+    latestProgressRef.current = { key: "", position: 0, duration: 0 };
+    lastProgressWriteRef.current = { key: "", position: -1, at: 0 };
+    setResumedFrom(null);
+  }
+
+  function startOver() {
+    const video = videoRef.current;
+    if (video) {
+      try {
+        video.currentTime = 0;
+      } catch {
+        // Ignore a browser refusing to seek; playback can still continue.
+      }
+    }
+    setCurrentTime(0);
+    setResumedFrom(null);
+    clearEpisodeProgress(progressKey);
+    updateWatchHistoryProgress(progressKey, {
+      position: 0,
+      duration: Number.isFinite(video?.duration) ? video.duration : 0,
+    });
+    latestProgressRef.current = { key: "", position: 0, duration: 0 };
+    lastProgressWriteRef.current = { key: "", position: -1, at: 0 };
+    showNotice("Starting over from the beginning.");
+    wakeControls();
   }
 
   function togglePlayback() {
@@ -334,6 +482,7 @@ export default function SitePlayer({
     const clamped = Math.max(0, Math.min(nextTime, safeDuration || nextTime));
     video.currentTime = clamped;
     setCurrentTime(clamped);
+    rememberProgress(clamped, safeDuration, { immediate: true });
     wakeControls();
   }
 
@@ -425,6 +574,30 @@ export default function SitePlayer({
     setRetryNonce((nonce) => nonce + 1);
   }
 
+  useEffect(() => {
+    if (!progressKey) return undefined;
+    const key = progressKey;
+    function saveFromVideo() {
+      const video = videoRef.current;
+      if (!video) return;
+      persistProgress(
+        key,
+        video.currentTime || 0,
+        Number.isFinite(video.duration) ? video.duration : 0,
+      );
+    }
+    window.addEventListener("pagehide", saveFromVideo);
+    window.addEventListener("beforeunload", saveFromVideo);
+    return () => {
+      window.removeEventListener("pagehide", saveFromVideo);
+      window.removeEventListener("beforeunload", saveFromVideo);
+      const latest = latestProgressRef.current;
+      if (latest.key === key) {
+        persistProgress(key, latest.position, latest.duration);
+      }
+    };
+  }, [progressKey]);
+
   const safeDuration = duration > 0 ? duration : 0;
   const displayedTime = Math.min(currentTime, safeDuration || currentTime);
   const playedPercent = safeDuration
@@ -470,7 +643,7 @@ export default function SitePlayer({
         onWaiting={handleWaiting}
         onSeeking={() => setLoading(true)}
         onSeeked={handleSeeked}
-        onEnded={handlePause}
+        onEnded={handleEnded}
         onVolumeChange={handleVolumeChange}
         onError={handleVideoError}
       >
@@ -482,6 +655,15 @@ export default function SitePlayer({
       {notice && (
         <div className="site-player__notice" role="status">
           {notice}
+        </div>
+      )}
+
+      {resumedFrom != null && !error && (
+        <div className="site-player__resumed" role="status">
+          <span>Resumed from {formatTime(resumedFrom)}</span>
+          <button type="button" onClick={startOver}>
+            Start over
+          </button>
         </div>
       )}
 

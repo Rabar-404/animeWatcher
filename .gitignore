@@ -12,3 +12,4 @@ backend/downloads/
 backend/cache/
 backend/data/user_state.json
 backend/data/user_state.json.tmp
+backend/data/*.log

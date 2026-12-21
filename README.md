@@ -2,13 +2,17 @@
 
 A complete local anime tracker:
 
-- a **Scrapy** job that discovers AGE's published `最新域名：` and exports all
-  anime listed in the **一周更新** tab;
-- a **React + Vite** catalog where you can filter the weekly drop, search the
-  site's complete anime archive, open detail pages, watch sources/episodes,
-  star anime, queue downloads, and switch between light and dark themes;
+- a **Scrapy** suite that discovers AGE's published `最新域名：` and exports
+  the **一周更新** tab, the **每日推荐** picks at
+  `https://www.agedm.io/recommend`, and every page of the full catalog at
+  `https://www.agedm.io/catalog/all-all-all-all-all-time-1`;
+- a **React + Vite** catalog where you can filter the weekly drop, browse the
+  daily recommendations and full catalog archive, search the site's complete
+  anime archive, open detail pages, watch sources/episodes, star anime, queue
+  downloads, and switch between light and dark themes;
 - a Python web backend that monitors starred anime, detects new episodes, and
-  automatically downloads them into a configurable folder.
+  automatically downloads them into a configurable folder, and refreshes all
+  scraped snapshots at the top of every hour.
 
 ```text
 GitHub redirect page ──> Scrapy spider ──> backend/data/weekly_anime.{json,csv}
@@ -39,6 +43,10 @@ python -m pip install -r backend/requirements.txt
 # 1. Scrape (re-run whenever you want a fresh catalog)
 SCRAPY_SETTINGS_MODULE=backend.anime_watcher.settings \
   python -m scrapy crawl weekly_updates
+SCRAPY_SETTINGS_MODULE=backend.anime_watcher.settings \
+  python -m scrapy crawl recommendations
+SCRAPY_SETTINGS_MODULE=backend.anime_watcher.settings \
+  python -m scrapy crawl catalog
 
 # 2. Install/build the React frontend (Node 22+)
 npm --prefix frontend ci
@@ -52,8 +60,9 @@ python -m backend.server --host 127.0.0.1 --port 8000
 ```
 
 Open **http://127.0.0.1:8000/**. Use the header **Search** button to search
-every anime on the source site, or open any anime directly at
-`/anime/<id>`.
+every anime on the source site, open **Recommendations** for the scraped
+每日推荐 shelf at `/recommendations`, open **Catalog** for the complete
+paginated archive at `/catalog`, or open any anime directly at `/anime/<id>`.
 
 The default VIP 西瓜 source uses an encrypted browser player. Install Chromium
 once so its resolver works; without it plain sources are still selectable but
@@ -69,6 +78,10 @@ version is:
 ```bash
 SCRAPY_SETTINGS_MODULE=backend.anime_watcher.settings \
   .venv/bin/python -m scrapy crawl weekly_updates
+SCRAPY_SETTINGS_MODULE=backend.anime_watcher.settings \
+  .venv/bin/python -m scrapy crawl recommendations
+SCRAPY_SETTINGS_MODULE=backend.anime_watcher.settings \
+  .venv/bin/python -m scrapy crawl catalog
 npm --prefix frontend run build
 .venv/bin/python -m backend.server --host 127.0.0.1 --port 8000
 ```
@@ -142,13 +155,38 @@ service user `animewatcher`; change both consistently in the service file.
      .venv/bin/python -m scrapy crawl weekly_updates
    ```
 
-   This writes `backend/data/weekly_anime.json` and `.csv`. Refresh on a
-   schedule (the server reads the export on each request, so no restart is
-   needed), for example with cron:
+   This writes `backend/data/weekly_anime.json` and `.csv`.
 
-   ```cron
-   15 * * * * cd /opt/anime-watcher && SCRAPY_SETTINGS_MODULE=backend.anime_watcher.settings .venv/bin/python -m scrapy crawl weekly_updates >> backend/data/scrape.log 2>&1
+   Refresh the recommendation shelf with the separate spider:
+
+   ```bash
+   SCRAPY_SETTINGS_MODULE=backend.anime_watcher.settings \
+     .venv/bin/python -m scrapy crawl recommendations
    ```
+
+   It writes `backend/data/recommend_anime.json` and `.csv`.
+
+   The full archive has its own, slower crawl because it follows every
+   catalog page:
+
+   ```bash
+   SCRAPY_SETTINGS_MODULE=backend.anime_watcher.settings \
+     .venv/bin/python -m scrapy crawl catalog
+   ```
+
+   It writes `backend/data/catalog_anime.json` and `.csv`.
+
+   **Automatic hourly snapshots:** while the server is running, a background
+   scheduler starts `weekly_updates`, `recommendations`, and `catalog` in that
+   order at the top of every local hour (`HH:00`). The web server reads the
+   JSON exports on each request, so all three pages update without a restart.
+   Scheduler and Spider output is appended to
+   `backend/data/snapshot_refresh.log`; `GET /api/health` reports the
+   `snapshot_refresh` status, including `next_refresh_at`,
+   `last_refresh_finished_at`, and per-spider results. The manual commands
+   above remain useful for the first crawl or an on-demand refresh. Start the
+   server with `--no-hourly-snapshots` to disable the scheduler (for example
+   in development or when using external cron jobs).
 
 4. **Install the systemd service**
 
@@ -161,7 +199,8 @@ service user `animewatcher`; change both consistently in the service file.
 
    The unit runs
    `.venv/bin/python -m backend.server --host 127.0.0.1 --port 8000` from
-   `/opt/anime-watcher`. Check logs with
+   `/opt/anime-watcher`, which enables the built-in hourly snapshot scheduler.
+   Check server logs with
    `sudo journalctl -u anime-watcher -f`. For a direct (non-proxy) launch use:
 
    ```bash
@@ -182,6 +221,9 @@ service user `animewatcher`; change both consistently in the service file.
    ```text
    backend/data/user_state.json     watchlist, download jobs, monitor state
    backend/data/weekly_anime.json   latest catalog export (with .csv)
+   backend/data/recommend_anime.json  latest daily recommendations (with .csv)
+   backend/data/catalog_anime.json  full catalog archive (with .csv)
+   backend/data/snapshot_refresh.log  hourly crawl history
    backend/downloads/               completed media files
    backend/config.json              download/monitor settings
    ```
@@ -255,6 +297,69 @@ Each crawl replaces both exports:
 | `update_day` | `今天 (月曜日)` | Day-group heading exactly as displayed |
 | `source_domain` | `https://www.agedm.io` | Origin extracted from GitHub's `最新域名：` line for this run |
 | `scraped_at` | `2026-12-20T17:53:42+00:00` | UTC ISO 8601 timestamp for the update-page parse |
+
+### Daily recommendations spider
+
+The `recommendations` spider crawls `https://www.agedm.io/recommend` and
+follows every **下一页** pagination link until the last page. Each page
+contributes its `.video_item` cards in source order, and cards are
+de-duplicated by detail URL. On the verification crawl this produced 120
+unique picks across 5 pages (24 cards per page).
+
+```bash
+SCRAPY_SETTINGS_MODULE=backend.anime_watcher.settings \
+  .venv/bin/python -m scrapy crawl recommendations
+```
+
+The spider has its own feeds, so it never overwrites the weekly exports:
+
+- `backend/data/recommend_anime.json` — pretty-printed UTF-8 JSON array
+- `backend/data/recommend_anime.csv` — UTF-8 CSV with one row per pick
+
+Recommendation records use the same `title`, `detail_url`, `episode`,
+`cover_url`, `source_domain`, and `scraped_at` fields as the weekly export,
+plus `recommend_page` (the 1-based source page number). Pass
+`-a start_url=<url>` to crawl a mirror or a replacement domain.
+
+### Automatic hourly snapshots
+
+`backend/snapshot_scheduler.py` powers the built-in hourly refresh. It waits
+for the next local `HH:00` boundary (including at `HH:00:00` it schedules the
+following hour, never a duplicate run), then runs the three Scrapy spiders
+sequentially in subprocesses. A failure in one spider is logged and does not
+stop the other two, and the thread keeps running for the next hour. The
+scheduler is started by `backend.server` by default and stopped cleanly when
+the server closes; `--no-hourly-snapshots` opts out.
+
+### Full catalog spider
+
+The `catalog` spider starts at
+`https://www.agedm.io/catalog/all-all-all-all-all-time-1`, reads the total
+page count from the pagination summary, and requests every remaining page
+(`...-2` through `...-241` on the verification crawl). Requests are polite and
+throttled; each page yields its rich `.cata_video_item` cards with:
+
+- `title`, `detail_url`, `episode`, `cover_url`;
+- `catalog_page` and `catalog_rank` so source order can be restored even when
+  pages finish out of order;
+- metadata parsed from the `video_detail_info` rows: `anime_type`,
+  `original_title`, `alternative_titles`, `first_aired`, `status`,
+  `original_creator`, `genres`, `studio`, and `description`;
+- `source_domain` and `scraped_at`.
+
+```bash
+SCRAPY_SETTINGS_MODULE=backend.anime_watcher.settings \
+  .venv/bin/python -m scrapy crawl catalog
+```
+
+The spider has its own feeds:
+
+- `backend/data/catalog_anime.json` — full catalog JSON array
+- `backend/data/catalog_anime.csv` — matching CSV export
+
+A full crawl takes a few minutes. It logs the completed page count and any
+failed pages in its closing summary; pass `-a start_url=<url>` to crawl a
+mirror.
 
 ## Starring and automatic downloads
 
@@ -454,7 +559,7 @@ direct loads and refreshes. The page includes:
   in-app navigation to each linked anime’s detail page;
 - on responsive screens (`≤760px`) the watch layout puts the **video first** and
   moves the poster, title, synopsis, facts, and actions into a collapsible
-  **Anime info — Photo, introduction & details** panel directly below the
+  **Anime info — Introduction** panel directly below the
   video; it starts collapsed, uses `aria-expanded`/`aria-controls`, and sits
   above the video-source/episode picker. Desktop keeps the original poster-left
   hero above the player;
@@ -488,6 +593,13 @@ updates the player in place. Browser Back/Forward and the breadcrumb/header
   controls while playing, loading spinner, and
   user-facing error + **Try again** recovery. Both the detail page and the
   Downloaded page use this same player.
+- **Resume where you left off:** SitePlayer saves playback progress per anime +
+  episode in `localStorage` under `anime-watcher-watch-progress` (shared by
+  every source and by downloaded copies of the same episode). Reopening an
+  episode seeks to the saved position, shows a **Resumed from …** chip with a
+  **Start over** button, ignores positions under five seconds, and clears
+  progress once the episode reaches its end. Storage failures never block
+  playback.
 - Region-blocked or broken upstream sources return a clean player error rather
   than a blank frame; select another source or retry.
 
@@ -600,10 +712,77 @@ support, so seeking and resuming work even for large episodes. The stream
 endpoint validates the job ID and refuses missing, unfinished, or out-of-folder
 files.
 
+## Daily recommendations
+
+The header **Recommendations** link (also inside the responsive header menu)
+opens `/recommendations` (the `/recommend` alias also works). The page reads the
+scraped 每日推荐 export through `/api/recommendations` and shows:
+
+- hero stats for total picks, source pages, and the latest snapshot time;
+- every recommendation card in source order with its episode badge, cover,
+  star button, and in-app link to the anime detail page;
+- a live client-side filter by title, episode, or anime ID;
+- a link to the original `https://www.agedm.io/recommend` page.
+
+The page is dark/light theme aware and shares the same anime cards, stars,
+detail navigation, and responsive grid as the weekly index.
+
+## Full catalog
+
+The header **Catalog** link (also inside the responsive header menu) opens
+`/catalog` (the source-style alias `/catalog/all-all-all-all-all-time-1` also works).
+It reads the scraped archive through `/api/catalog` and renders only 24 cards
+per page while keeping every title searchable:
+
+- hero stats for total archive titles, source page count, and snapshot time;
+- search across title, original/alternative titles, studio, creator, genre,
+  status, year, and anime ID;
+- four metadata filters — type, year, status, and genre — derived from the
+  scraped catalog rows, plus a one-click **Reset filters** action;
+- 24-card pages with first/previous/numbered/next/last pagination and a
+  result count with the currently shown range;
+- URL-synced state (`q`, `type`, `year`, `status`, `genre`, `page`) so back
+  navigation and deep links restore the same catalog view;
+- star buttons, episode badges, a compact `type · year · status` card line,
+  in-app detail links, and a link to the original catalog.
+
+CSV download controls are not shown in the UI.
+
+### Responsive header menu
+
+At `≤760px` the header action buttons collapse into a single circular
+three-line menu button. Pressing it expands a vertical menu containing
+**Catalog**, **Recommendations**, **Downloads**, **History**, **Search**,
+**Starred**, and the light/dark theme toggle. Choosing an item, touching/clicking outside the
+menu, or pressing Escape closes it. The panel expands vertically with a scale/fade transition and a
+staggered item reveal (disabled under `prefers-reduced-motion`). Desktop keeps
+the inline header actions and primary navigation.
+
+### Back to top
+
+After scrolling more than 480px on any page, a circular **Back to top** button
+appears in the bottom-right corner (44px on phones, with safe-area spacing).
+It smoothly scrolls to the top, then hides again; reduced-motion users get an
+instant jump instead.
+
+### Watch history
+
+Playing an episode records it in `localStorage` under
+`anime-watcher-watch-history`. The newest record is kept first, repeated
+watches update and move the existing episode to the front, and only the
+**latest 100 records** are stored. Each record contains the anime title,
+cover, episode, source, last-watched time, and playback progress.
+
+The header **History** link (also inside the responsive menu) opens
+`/history`. From there you can see recently watched episodes with progress
+bars, clear all history, or press **Continue** to reopen the same episode and
+source, or the matching downloaded file when the episode was watched from the
+Downloaded page.
+
 ## Light and dark theme
 
-The circular **sun/moon** button in the header (beside **Download CSV**)
-switches the whole site between the warm editorial light theme and a deep
+The circular **sun/moon** button in the header switches the whole site
+between the warm editorial light theme and a deep
 forest-green dark theme. It is available on every page and applies to the
 weekly index, all-anime search, detail/watch page, starred library drawer,
 toasts, filters, forms, scroll states, and footer. **SitePlayer** keeps its own
@@ -633,6 +812,10 @@ latest Scrapy export on each request.
 | Route | Purpose |
 | --- | --- |
 | `GET /api/anime` | `{ "items": [...], "meta": { "count", "day_count", "days", "source_domain", "scraped_at" } }` |
+| `GET /api/recommendations` | Daily picks: `{ "items": [...], "meta": { "count", "page_count", "pages", "source_domain", "source_url", "scraped_at" } }`. Returns 503 with an actionable error when the export is missing. |
+| `GET /api/recommendations/export.csv` | Download the scraped recommendation CSV (`recommend_anime.csv`) |
+| `GET /api/catalog` | Full catalog archive: `{ "items": [...], "meta": { "count", "page_count", "years", "source_domain", "source_url", "scraped_at" } }`. Items include scraped metadata and are returned in source page order. Returns 503 when the export is missing. |
+| `GET /api/catalog/export.csv` | Download the scraped full-catalog CSV (`catalog_anime.csv`) |
 | `GET /api/search?q={query}` | Site-wide search across every result page. Returns `query`, `total`, `count`, `total_pages`, `pages_fetched`, `truncated`, `weekly_matches`, and `items` (each with metadata, description, episode, cover, and `in_weekly_catalog`). Empty queries or queries over 64 characters return 400. |
 | `GET /api/anime/{anime_id}` | Anime info, metadata, available video sources, per-source episode lists, `default_source_id`, plus `related_animes` and `recommended_animes` parsed from the source detail page |
 | `GET /api/anime/{anime_id}/sources/{source_id}/episodes/{episode}/watch` | Legacy provider iframe URL kept for API compatibility; the site UI no longer embeds it |
@@ -650,7 +833,7 @@ latest Scrapy export on each request.
 | `DELETE /api/stars/{anime_id}` | Removes a star; download history is kept |
 | `POST /api/monitor/check` | Runs an immediate check for new episodes and returns the summary + library |
 | `POST /api/downloads/{job_id}/retry` | Re-queues a failed download |
-| `GET /api/health` | Service and export availability |
+| `GET /api/health` | Service and export availability, plus `snapshot_refresh` scheduler status (`running`, `next_refresh_at`, `last_refresh_finished_at`, `last_results`) |
 | `GET /api/export.csv` | Download the current CSV export |
 | `GET /` | Built React app, with SPA fallback for client-side routes |
 
@@ -666,9 +849,18 @@ returns 409 unless the job is failed.
 .venv/bin/python -m unittest discover -s backend/tests -t . -v
 ```
 
-**125 offline tests** cover:
+**163 offline tests** cover:
 
 - domain extraction, tab discovery, and card parsing;
+- daily recommendation pagination discovery, cover/episode parsing,
+  de-duplication, separate feed settings, and recommendation API/CSV serving;
+- full catalog page discovery/scheduling, rich metadata row parsing, source
+  ordering by page/rank, de-duplication, separate feed settings, archive
+  payload sorting/years, and catalog API/CSV serving;
+- hourly snapshot next-boundary calculation, spider ordering and failure
+  isolation, subprocess command/environment/timeout handling, log writes, and
+  scheduler lifecycle;
+- serving the last good snapshot while Scrapy is rewriting an export mid-crawl;
 - `config.json` validation and path resolution;
 - download-file safety and relative fallback when a state file moves between
   deployment paths;
@@ -706,10 +898,15 @@ npm --prefix frontend run lint
 npm --prefix frontend run build
 ```
 
-**58 Vitest + Testing Library tests** cover catalog helpers, theme helpers,
-the custom **SitePlayer** (play/pause, seeking, volume/mute, center play,
-fullscreen + blocked-fullscreen fallback, media errors, HLS recovery/retry),
-and the full App:
+**90 Vitest + Testing Library tests** cover catalog helpers, theme helpers,
+watch-progress storage and resume rules, watch-history storage (including the
+100-record cap, dedupe/move-to-front, progress updates, corrupt and blocked
+storage), the watch-history page and deep-link continuation, the custom
+**SitePlayer**
+(play/pause, seeking, volume/mute, center play, fullscreen +
+blocked-fullscreen fallback, media errors, HLS recovery/retry, saving and
+restoring an episode position), the daily recommendations page, the full
+catalog page, and the full App:
 loading, day/search filtering, error/retry, starring/unstarring, toast
 messages, the library drawer, download progress, failed-job retry, settings,
 focus restoration, keyboard shortcuts, internal detail routing, metadata,
@@ -722,9 +919,16 @@ video playback, episode selection,
 manual download payloads, detail error/back flows, all-anime search from the
 header, complete result rendering, non-weekly result detail/star actions,
 no-results suggestions, search error recovery, and an untruncated large result
-set; theme normalization, saved/system preference fallback, blocked storage,
+set; the recommendations nav link, pick filtering, starring a pick, opening a
+pick, missing-export recovery, and retry; the catalog nav link, pagination,
+metadata filters, URL-synced state, deep-link restoration, starring and
+opening a title, missing-export recovery, and retry; theme normalization, saved/system
+preference fallback, blocked storage,
 theme-color/meta application, header toggle labels, persistence across a
-simulated reload, and dark-mode startup when the system prefers dark.
+simulated reload, dark-mode startup when the system prefers dark, and the
+responsive header menu's expanded state, navigation, Escape close, and action
+closing behavior, plus the back-to-top button's scroll visibility and click
+behavior and recording history when playback starts.
 
 ### Browser E2E
 
@@ -737,7 +941,7 @@ npm run test:e2e
 ```
 
 **14 Playwright checks** (7 flows × desktop Chromium + Pixel 7 mobile) cover
-browsing all 147 cards, day/search filtering, links/CSV download, the keyboard
+browsing all 147 cards, day/search filtering, links, the keyboard
 shortcut, the live anime-detail page (metadata, source switch, episode switch,
 iframe-free custom HLS player, episode checkboxes, mocked manual-queue POST), the live
 all-anime search (all result pages rendered, a non-weekly result opened in its
@@ -825,8 +1029,12 @@ backend/                       # All backend source + tests + config + runtime d
     items.py                   # Scrapy item schema
     settings.py                # Throttling, robots, JSON + CSV feeds
     spiders/weekly_updates.py  # Domain discovery and weekly update parsing
+    spiders/recommendations.py # Daily recommendations pagination spider
+    spiders/catalog.py         # Full catalog page discovery + metadata parser
   tests/
     test_weekly_updates.py     # Spider tests
+    test_recommendations.py    # Recommendation spider tests
+    test_catalog.py            # Full catalog spider tests
     test_config.py             # Config validation tests
     test_anime_source.py       # Detail/player parsing tests
     test_downloader.py         # Fixture HLS/MP4 download tests
@@ -839,6 +1047,10 @@ backend/                       # All backend source + tests + config + runtime d
   data/
     weekly_anime.json          # Scrapy export (replaced by each crawl)
     weekly_anime.csv
+    recommend_anime.json       # Daily recommendations export
+    recommend_anime.csv
+    catalog_anime.json         # Full catalog export (replaced by each crawl)
+    catalog_anime.csv
     user_state.json            # Runtime stars/downloads (created on first run)
   downloads/                   # Runtime media output (created on first download)
   cache/                       # Runtime temporary playback sessions (safe to clear)
@@ -852,8 +1064,10 @@ screenshots/                   # Verified UI previews
   - latest domain `https://www.agedm.io`, `一周更新` at
     `https://www.agedm.io/update`
   - **147** unique anime cards across **7** day groups, no failed requests
-- All **125** Python tests, **58** Vitest tests, and **14** live Playwright
+- All **163** Python tests, **90** Vitest tests, and **14** live Playwright
   checks pass.
+- Full catalog crawl: **5,762** unique anime across **241** source pages
+  (24 cards per page, rich metadata parsed from every card).
 - ESLint and the production Vite build pass.
 - Browser audit: all 147 cards rendered, all 150 images loaded after scrolling,
   no console errors, no failed requests, no horizontal overflow at 320–1440px.
@@ -928,7 +1142,7 @@ screenshots/                   # Verified UI previews
     pages rendered their own sections.
 - Responsive watch-page verification:
   - On live `/anime/20260336` at 390px and 700px the order was player →
-    collapsed **Anime info — Photo, introduction & details** panel →
+    collapsed **Anime info — Introduction** panel →
     video-source/episode picker → information/related sections. The toggle
     reported `aria-expanded=false` and the poster/title/synopsis content was
     `display:none`.

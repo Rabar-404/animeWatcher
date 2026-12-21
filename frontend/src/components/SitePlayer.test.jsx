@@ -1,7 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SitePlayer from "./SitePlayer.jsx";
+import {
+  getEpisodeProgress,
+  saveEpisodeProgress,
+} from "../lib/watchProgress.js";
+import { readWatchHistory } from "../lib/watchHistory.js";
 
 const { hlsInstances, MockHls } = vi.hoisted(() => {
   class MockHls {
@@ -40,6 +45,10 @@ const { hlsInstances, MockHls } = vi.hoisted(() => {
 });
 
 vi.mock("hls.js/light", () => ({ default: MockHls }));
+
+beforeEach(() => {
+  window.localStorage.clear();
+});
 
 afterEach(() => {
   hlsInstances.length = 0;
@@ -288,5 +297,152 @@ describe("SitePlayer", () => {
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByText("Loading stream…")).toBeInTheDocument();
+  });
+
+  it("saves the watched position and resumes when the episode is reopened", async () => {
+    const user = userEvent.setup();
+    const props = {
+      src: "https://cdn.test/video.mp4",
+      title: "Test Anime — 第03集",
+      progressKey: "20260336:3",
+    };
+    const first = render(<SitePlayer {...props} />);
+    const firstVideo = screen.getByTitle("Watch Test Anime — 第03集");
+    setVideoDuration(firstVideo, 1440);
+    fireEvent.loadedMetadata(firstVideo);
+    firstVideo.currentTime = 125;
+    fireEvent.timeUpdate(firstVideo);
+    expect(getEpisodeProgress("20260336:3").position).toBe(125);
+    first.unmount();
+
+    render(<SitePlayer {...props} />);
+    const video = screen.getByTitle("Watch Test Anime — 第03集");
+    setVideoDuration(video, 1440);
+    fireEvent.loadedMetadata(video);
+
+    expect(video.currentTime).toBe(125);
+    expect(screen.getByText("Resumed from 2:05")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Start over" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Start over" }));
+    expect(video.currentTime).toBe(0);
+    expect(getEpisodeProgress("20260336:3")).toBeNull();
+    expect(screen.queryByText("Resumed from 2:05")).not.toBeInTheDocument();
+  });
+
+  it("flushes the latest position on pause even inside the save throttle", () => {
+    const { unmount } = render(
+      <SitePlayer
+        src="https://cdn.test/video.mp4"
+        title="Throttle test"
+        progressKey="20260336:4"
+      />,
+    );
+    const video = screen.getByTitle("Watch Throttle test");
+    setVideoDuration(video, 600);
+    fireEvent.loadedMetadata(video);
+
+    video.currentTime = 20;
+    fireEvent.timeUpdate(video);
+    video.currentTime = 37;
+    fireEvent.timeUpdate(video);
+    expect(getEpisodeProgress("20260336:4").position).toBe(37);
+
+    video.currentTime = 37.6;
+    fireEvent.timeUpdate(video);
+    expect(getEpisodeProgress("20260336:4").position).toBe(37);
+    fireEvent.pause(video);
+    expect(getEpisodeProgress("20260336:4").position).toBe(37.6);
+    unmount();
+  });
+
+  it("clears the saved position when an episode ends", () => {
+    saveEpisodeProgress("20260336:5", { position: 300, duration: 600 });
+    render(
+      <SitePlayer
+        src="https://cdn.test/video.mp4"
+        title="Ending test"
+        progressKey="20260336:5"
+      />,
+    );
+    const video = screen.getByTitle("Watch Ending test");
+    setVideoDuration(video, 600);
+    fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(300);
+
+    video.currentTime = 600;
+    fireEvent.ended(video);
+    expect(getEpisodeProgress("20260336:5")).toBeNull();
+    expect(screen.queryByText(/Resumed from/)).not.toBeInTheDocument();
+  });
+
+  it("does not restore or store progress without an episode key", () => {
+    saveEpisodeProgress("20260336:6", { position: 100, duration: 600 });
+    render(
+      <SitePlayer
+        src="https://cdn.test/video.mp4"
+        title="Untracked video"
+      />,
+    );
+    const video = screen.getByTitle("Watch Untracked video");
+    setVideoDuration(video, 600);
+    fireEvent.loadedMetadata(video);
+    video.currentTime = 50;
+    fireEvent.timeUpdate(video);
+    expect(video.currentTime).toBe(50);
+    expect(screen.queryByText(/Resumed from/)).not.toBeInTheDocument();
+    expect(getEpisodeProgress("20260336:6").position).toBe(100);
+  });
+
+  it("records watch history when playback starts and keeps its progress", () => {
+    const historyInfo = {
+      animeId: "20260336",
+      animeTitle: "龙珠超 比鲁斯",
+      episode: 11,
+      episodeLabel: "第11集",
+      coverUrl: "https://img.test/cover.jpg",
+      sourceId: 4,
+      sourceName: "无尽",
+      sourceBadge: "",
+    };
+    render(
+      <SitePlayer
+        src="https://cdn.test/video.mp4"
+        title="History test"
+        progressKey="20260336:11"
+        historyInfo={historyInfo}
+      />,
+    );
+    const video = screen.getByTitle("Watch History test");
+    setVideoDuration(video, 600);
+    fireEvent.loadedMetadata(video);
+    expect(readWatchHistory()).toEqual([]);
+
+    fireEvent.play(video);
+    let history = readWatchHistory();
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      key: "20260336:11",
+      animeId: "20260336",
+      animeTitle: "龙珠超 比鲁斯",
+      episode: 11,
+      episodeLabel: "第11集",
+      sourceId: 4,
+      sourceName: "无尽",
+      duration: 600,
+    });
+
+    video.currentTime = 120;
+    fireEvent.timeUpdate(video);
+    history = readWatchHistory();
+    expect(history[0].position).toBe(120);
+
+    video.currentTime = 600;
+    fireEvent.ended(video);
+    history = readWatchHistory();
+    expect(history).toHaveLength(1);
+    expect(history[0].position).toBe(600);
   });
 });

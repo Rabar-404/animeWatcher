@@ -34,6 +34,7 @@ from backend.library import (
     LibraryManager,
 )
 from backend.search import SearchError
+from backend.snapshot_scheduler import SnapshotScheduler
 from backend.stream_cache import (
     CachedBinary,
     ProgressiveDownload,
@@ -46,6 +47,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BACKEND_ROOT = Path(__file__).resolve().parent
 DEFAULT_DATA_PATH = BACKEND_ROOT / "data" / "weekly_anime.json"
 DEFAULT_CSV_PATH = BACKEND_ROOT / "data" / "weekly_anime.csv"
+DEFAULT_RECOMMENDATIONS_PATH = BACKEND_ROOT / "data" / "recommend_anime.json"
+DEFAULT_RECOMMENDATIONS_CSV_PATH = BACKEND_ROOT / "data" / "recommend_anime.csv"
+RECOMMENDATIONS_SOURCE_URL = "https://www.agedm.io/recommend"
+DEFAULT_CATALOG_PATH = BACKEND_ROOT / "data" / "catalog_anime.json"
+DEFAULT_CATALOG_CSV_PATH = BACKEND_ROOT / "data" / "catalog_anime.csv"
+CATALOG_SOURCE_URL = "https://www.agedm.io/catalog/all-all-all-all-all-time-1"
 DEFAULT_FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 _ID_RE = re.compile(r"^\d+$")
 
@@ -97,20 +104,160 @@ def load_catalog(data_path: Path | str = DEFAULT_DATA_PATH) -> dict[str, Any]:
     return build_catalog_payload(raw)
 
 
+def build_recommendations_payload(items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Add source-page metadata to the daily recommendation records."""
+    if not isinstance(items, list):
+        raise ValueError("recommend_anime.json must contain a JSON array")
+    if not all(isinstance(item, dict) for item in items):
+        raise ValueError("every recommendation record must be a JSON object")
+
+    page_counts: dict[int, int] = {}
+    for item in items:
+        try:
+            page = int(item.get("recommend_page"))
+        except (TypeError, ValueError):
+            continue
+        page_counts[page] = page_counts.get(page, 0) + 1
+
+    source_domain = next(
+        (
+            item["source_domain"]
+            for item in items
+            if isinstance(item.get("source_domain"), str) and item["source_domain"]
+        ),
+        "",
+    )
+    scraped_times = [
+        item["scraped_at"]
+        for item in items
+        if isinstance(item.get("scraped_at"), str) and item["scraped_at"]
+    ]
+
+    return {
+        "items": items,
+        "meta": {
+            "count": len(items),
+            "page_count": len(page_counts),
+            "pages": [
+                {"page": page, "count": page_counts[page]}
+                for page in sorted(page_counts)
+            ],
+            "source_domain": source_domain,
+            "source_url": (
+                f"{source_domain.rstrip('/')}/recommend"
+                if source_domain
+                else RECOMMENDATIONS_SOURCE_URL
+            ),
+            "scraped_at": max(scraped_times) if scraped_times else None,
+        },
+    }
+
+
+def load_recommendations(
+    data_path: Path | str = DEFAULT_RECOMMENDATIONS_PATH,
+) -> dict[str, Any]:
+    """Read the latest daily-recommendation Scrapy export."""
+    raw = json.loads(Path(data_path).read_text(encoding="utf-8"))
+    return build_recommendations_payload(raw)
+
+
+def _catalog_page(item: dict[str, Any]) -> int:
+    try:
+        return int(item.get("catalog_page"))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _catalog_rank(item: dict[str, Any]) -> int:
+    try:
+        return int(item.get("catalog_rank"))
+    except (TypeError, ValueError):
+        return 0
+
+
+def build_catalog_archive_payload(items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Add archive metadata and restore source page order for full-catalog rows."""
+    if not isinstance(items, list):
+        raise ValueError("catalog_anime.json must contain a JSON array")
+    if not all(isinstance(item, dict) for item in items):
+        raise ValueError("every catalog record must be a JSON object")
+
+    ordered_items = sorted(
+        items, key=lambda item: (_catalog_page(item), _catalog_rank(item))
+    )
+    page_numbers = {
+        page for page in (_catalog_page(item) for item in items) if page > 0
+    }
+    years = sorted(
+        {
+            str(item.get("first_aired"))[:4]
+            for item in items
+            if re.match(r"^\d{4}", str(item.get("first_aired") or ""))
+        },
+        reverse=True,
+    )
+    source_domain = next(
+        (
+            item["source_domain"]
+            for item in items
+            if isinstance(item.get("source_domain"), str) and item["source_domain"]
+        ),
+        "",
+    )
+    scraped_times = [
+        item["scraped_at"]
+        for item in items
+        if isinstance(item.get("scraped_at"), str) and item["scraped_at"]
+    ]
+
+    return {
+        "items": ordered_items,
+        "meta": {
+            "count": len(ordered_items),
+            "page_count": max(page_numbers) if page_numbers else 0,
+            "years": years,
+            "source_domain": source_domain,
+            "source_url": (
+                f"{source_domain.rstrip('/')}/catalog/all-all-all-all-all-time-1"
+                if source_domain
+                else CATALOG_SOURCE_URL
+            ),
+            "scraped_at": max(scraped_times) if scraped_times else None,
+        },
+    }
+
+
+def load_catalog_archive(
+    data_path: Path | str = DEFAULT_CATALOG_PATH,
+) -> dict[str, Any]:
+    """Read the full-catalog Scrapy export."""
+    raw = json.loads(Path(data_path).read_text(encoding="utf-8"))
+    return build_catalog_archive_payload(raw)
+
+
 def make_handler(
     *,
     dist_dir: Path = DEFAULT_FRONTEND_DIST,
     data_path: Path = DEFAULT_DATA_PATH,
     csv_path: Path = DEFAULT_CSV_PATH,
+    recommendations_path: Path = DEFAULT_RECOMMENDATIONS_PATH,
+    recommendations_csv_path: Path = DEFAULT_RECOMMENDATIONS_CSV_PATH,
+    catalog_path: Path = DEFAULT_CATALOG_PATH,
+    catalog_csv_path: Path = DEFAULT_CATALOG_CSV_PATH,
     manager: LibraryManager | None = None,
     stream_proxy: StreamProxy | None = None,
     stream_cache: StreamCache | None = None,
+    snapshot_scheduler: SnapshotScheduler | None = None,
     log_requests: bool = True,
 ):
     """Create a request handler bound to the supplied paths (handy in tests)."""
     dist_dir = Path(dist_dir).resolve()
     data_path = Path(data_path)
     csv_path = Path(csv_path)
+    recommendations_path = Path(recommendations_path)
+    recommendations_csv_path = Path(recommendations_csv_path)
+    catalog_path = Path(catalog_path)
+    catalog_csv_path = Path(catalog_csv_path)
     if stream_proxy is None:
         config = getattr(manager, "config", None)
         stream_proxy = StreamProxy(
@@ -123,6 +270,22 @@ def make_handler(
         cache_dir = getattr(getattr(manager, "config", None), "cache_dir", None)
         if cache_dir is not None:
             stream_cache = StreamCache(cache_dir, stream_proxy)
+
+    # Scrapy truncates and rewrites its feed files while crawling.  Keep the
+    # last successfully parsed snapshot in memory and serve it if a request
+    # lands mid-write, so the hourly refresh never turns the API into a 503.
+    payload_cache: dict[str, dict[str, Any]] = {}
+
+    def load_with_cache(key: str, loader, path: Path):
+        try:
+            payload = loader(path)
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            cached = payload_cache.get(key)
+            if cached is not None:
+                return cached
+            raise
+        payload_cache[key] = payload
+        return payload
 
     class CatalogHandler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
@@ -1011,7 +1174,7 @@ def make_handler(
 
             if route == "/api/anime":
                 try:
-                    payload = load_catalog(data_path)
+                    payload = load_with_cache("weekly", load_catalog, data_path)
                 except FileNotFoundError:
                     self._send_json(
                         {
@@ -1028,12 +1191,67 @@ def make_handler(
                     self._send_json(payload)
                 return True
 
+            if route == "/api/recommendations":
+                try:
+                    payload = load_with_cache(
+                        "recommendations",
+                        load_recommendations,
+                        recommendations_path,
+                    )
+                except FileNotFoundError:
+                    self._send_json(
+                        {
+                            "error": "No recommendation export was found. Run `scrapy crawl recommendations` first."
+                        },
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                    )
+                except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+                    self._send_json(
+                        {
+                            "error": f"The recommendation export could not be read: {exc}"
+                        },
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                    )
+                else:
+                    self._send_json(payload)
+                return True
+
+            if route == "/api/catalog":
+                try:
+                    payload = load_with_cache(
+                        "catalog", load_catalog_archive, catalog_path
+                    )
+                except FileNotFoundError:
+                    self._send_json(
+                        {
+                            "error": "No catalog export was found. Run `scrapy crawl catalog` first."
+                        },
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                    )
+                except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+                    self._send_json(
+                        {
+                            "error": f"The catalog export could not be read: {exc}"
+                        },
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                    )
+                else:
+                    self._send_json(payload)
+                return True
+
             if route == "/api/health":
                 ready = data_path.is_file()
                 self._send_json(
                     {
                         "status": "ok" if ready else "missing_data",
                         "data_available": ready,
+                        "recommendations_available": recommendations_path.is_file(),
+                        "catalog_available": catalog_path.is_file(),
+                        "snapshot_refresh": (
+                            snapshot_scheduler.status()
+                            if snapshot_scheduler is not None
+                            else None
+                        ),
                     },
                     HTTPStatus.OK if ready else HTTPStatus.SERVICE_UNAVAILABLE,
                 )
@@ -1053,6 +1271,45 @@ def make_handler(
                         content_type="text/csv; charset=utf-8",
                         headers={
                             "Content-Disposition": 'attachment; filename="weekly_anime.csv"'
+                        },
+                    )
+                return True
+
+            if route in {
+                "/api/recommendations/export.csv",
+                "/api/recommendations.csv",
+            }:
+                try:
+                    body = recommendations_csv_path.read_bytes()
+                except FileNotFoundError:
+                    self._send_json(
+                        {"error": "No recommendation CSV export was found."},
+                        HTTPStatus.NOT_FOUND,
+                    )
+                else:
+                    self._send_bytes(
+                        body,
+                        content_type="text/csv; charset=utf-8",
+                        headers={
+                            "Content-Disposition": 'attachment; filename="recommend_anime.csv"'
+                        },
+                    )
+                return True
+
+            if route in {"/api/catalog/export.csv", "/api/catalog.csv"}:
+                try:
+                    body = catalog_csv_path.read_bytes()
+                except FileNotFoundError:
+                    self._send_json(
+                        {"error": "No catalog CSV export was found."},
+                        HTTPStatus.NOT_FOUND,
+                    )
+                else:
+                    self._send_bytes(
+                        body,
+                        content_type="text/csv; charset=utf-8",
+                        headers={
+                            "Content-Disposition": 'attachment; filename="catalog_anime.csv"'
                         },
                     )
                 return True
@@ -1147,8 +1404,12 @@ class CatalogServer(ThreadingHTTPServer):
     library_manager: LibraryManager | None = None
     stream_proxy: StreamProxy | None = None
     stream_cache: StreamCache | None = None
+    snapshot_scheduler: SnapshotScheduler | None = None
 
     def server_close(self) -> None:
+        scheduler = self.snapshot_scheduler
+        if scheduler is not None:
+            scheduler.stop()
         manager = self.library_manager
         if manager is not None:
             manager.shutdown()
@@ -1162,9 +1423,15 @@ def create_server(
     dist_dir: Path = DEFAULT_FRONTEND_DIST,
     data_path: Path = DEFAULT_DATA_PATH,
     csv_path: Path = DEFAULT_CSV_PATH,
+    recommendations_path: Path = DEFAULT_RECOMMENDATIONS_PATH,
+    recommendations_csv_path: Path = DEFAULT_RECOMMENDATIONS_CSV_PATH,
+    catalog_path: Path = DEFAULT_CATALOG_PATH,
+    catalog_csv_path: Path = DEFAULT_CATALOG_CSV_PATH,
     config_path: Path | str = DEFAULT_CONFIG_PATH,
     manager: LibraryManager | None = None,
     start_background: bool = True,
+    snapshot_scheduler: SnapshotScheduler | None = None,
+    start_snapshot_scheduler: bool | None = None,
     log_requests: bool = True,
 ) -> CatalogServer:
     if manager is None:
@@ -1180,19 +1447,33 @@ def create_server(
         timeout=config.request_timeout_seconds,
     )
     stream_cache = StreamCache(config.cache_dir, stream_proxy)
+    if start_snapshot_scheduler is None:
+        start_snapshot_scheduler = start_background
+    if snapshot_scheduler is None and start_snapshot_scheduler:
+        snapshot_scheduler = SnapshotScheduler(
+            log_path=Path(data_path).parent / "snapshot_refresh.log"
+        )
+    if snapshot_scheduler is not None and start_snapshot_scheduler:
+        snapshot_scheduler.start()
     handler = make_handler(
         dist_dir=dist_dir,
         data_path=data_path,
         csv_path=csv_path,
+        recommendations_path=recommendations_path,
+        recommendations_csv_path=recommendations_csv_path,
+        catalog_path=catalog_path,
+        catalog_csv_path=catalog_csv_path,
         manager=manager,
         stream_proxy=stream_proxy,
         stream_cache=stream_cache,
+        snapshot_scheduler=snapshot_scheduler,
         log_requests=log_requests,
     )
     server = CatalogServer((host, port), handler)
     server.library_manager = manager
     server.stream_proxy = stream_proxy
     server.stream_cache = stream_cache
+    server.snapshot_scheduler = snapshot_scheduler
     return server
 
 
@@ -1205,7 +1486,32 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dist", type=Path, default=DEFAULT_FRONTEND_DIST)
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA_PATH)
     parser.add_argument("--csv", type=Path, default=DEFAULT_CSV_PATH)
+    parser.add_argument(
+        "--recommendations-data",
+        type=Path,
+        default=DEFAULT_RECOMMENDATIONS_PATH,
+    )
+    parser.add_argument(
+        "--recommendations-csv",
+        type=Path,
+        default=DEFAULT_RECOMMENDATIONS_CSV_PATH,
+    )
+    parser.add_argument(
+        "--catalog-data",
+        type=Path,
+        default=DEFAULT_CATALOG_PATH,
+    )
+    parser.add_argument(
+        "--catalog-csv",
+        type=Path,
+        default=DEFAULT_CATALOG_CSV_PATH,
+    )
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    parser.add_argument(
+        "--no-hourly-snapshots",
+        action="store_true",
+        help="Disable automatic Scrapy snapshot refreshes at the top of each hour.",
+    )
     return parser.parse_args(argv)
 
 
@@ -1227,7 +1533,12 @@ def main(argv: list[str] | None = None) -> None:
         dist_dir=args.dist,
         data_path=args.data,
         csv_path=args.csv,
+        recommendations_path=args.recommendations_data,
+        recommendations_csv_path=args.recommendations_csv,
+        catalog_path=args.catalog_data,
+        catalog_csv_path=args.catalog_csv,
         manager=manager,
+        start_snapshot_scheduler=not args.no_hourly_snapshots,
     )
     print(
         f"animeWatcher is running at http://{args.host}:{server.server_port}/ "
@@ -1237,6 +1548,12 @@ def main(argv: list[str] | None = None) -> None:
     print(
         f"Download folder: {config.download_dir} · "
         f"checking starred anime every {config.check_interval_minutes:g} min",
+        flush=True,
+    )
+    print(
+        "Hourly snapshots: enabled (weekly_updates, recommendations, catalog at HH:00)"
+        if not args.no_hourly_snapshots
+        else "Hourly snapshots: disabled",
         flush=True,
     )
     try:
