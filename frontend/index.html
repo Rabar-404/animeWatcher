@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f3eee4" />
+    <meta
+      name="description"
+      content="Anime Watcher — a calm, cover-first index of every anime listed in the weekly 一周更新 tab."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Anime Watcher — This week in anime</title>
+    <script>
+      (function () {
+        var theme = "light";
+        try {
+          var saved = localStorage.getItem("anime-watcher-theme");
+          if (saved === "dark" || saved === "light") {
+            theme = saved;
+          } else if (
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches
+          ) {
+            theme = "dark";
+          }
+        } catch (error) {
+          theme = "light";
+        }
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) {
+          meta.setAttribute("content", theme === "dark" ? "#0e1612" : "#f3eee4");
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>
+      Anime Watcher needs JavaScript enabled to display the weekly anime index.
+    </noscript>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

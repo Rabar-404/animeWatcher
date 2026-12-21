@@ -1,0 +1,18 @@
+[Unit]
+Description=Anime Watcher backend and web UI
+Documentation=file:///opt/anime-watcher/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=animewatcher
+Group=animewatcher
+WorkingDirectory=/opt/anime-watcher
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/anime-watcher/.venv/bin/python -m backend.server --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

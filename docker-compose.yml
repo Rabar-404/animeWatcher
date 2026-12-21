@@ -1,0 +1,15 @@
+services:
+  anime-watcher:
+    build: .
+    image: anime-watcher:local
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      # Keep watchlist/download history, the catalog export, and downloaded
+      # media outside the container so rebuilds and image upgrades are safe.
+      - ./backend/data:/app/backend/data
+      - ./backend/downloads:/app/backend/downloads
+      - ./backend/cache:/app/backend/cache
+      - ./backend/config.json:/app/backend/config.json:ro
+    stop_grace_period: 2m

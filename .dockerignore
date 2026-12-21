@@ -1,0 +1,15 @@
+.git
+.gitignore
+.venv
+screenshots
+**/__pycache__
+**/*.py[cod]
+backend/.playwright-libs
+backend/downloads
+backend/cache
+backend/data/user_state.json
+backend/data/user_state.json.tmp
+frontend/node_modules
+frontend/dist
+frontend/test-results
+frontend/playwright-report

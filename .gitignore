@@ -1,0 +1,14 @@
+.venv/
+backend/.playwright-libs/
+.scrapy/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+backend/downloads/
+backend/cache/
+backend/data/user_state.json
+backend/data/user_state.json.tmp

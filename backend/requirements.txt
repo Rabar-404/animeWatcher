@@ -1,0 +1,4 @@
+Scrapy>=2.20,<3.0
+requests>=2.32,<3.0
+cryptography>=42
+imageio-ffmpeg>=0.6,<1.0

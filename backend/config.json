@@ -1,0 +1,13 @@
+{
+  "download_dir": "./downloads",
+  "cache_dir": "./cache",
+  "state_file": "./data/user_state.json",
+  "check_interval_minutes": 15,
+  "download_latest_on_star": false,
+  "preferred_source_order": [1, 4, 5, 2, 3, 6],
+  "request_timeout_seconds": 30,
+  "hls_download_concurrency": 4,
+  "filename_template": "{anime_name}-Episode-{episode}",
+  "ffmpeg_path": "",
+  "user_agent": "animeWatcher/1.1 (Scrapy + React anime tracker)"
+}
