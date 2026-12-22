@@ -2018,6 +2018,15 @@ describe("Anime Watcher frontend", () => {
     expect(document.getElementById("detail-hero-content")).toContainElement(
       screen.getByRole("heading", { level: 1, name: "龙珠超 比鲁斯" }),
     );
+    const intro = document.getElementById("detail-hero-content");
+    expect(
+      within(intro).getByRole("heading", { name: "About this anime" }),
+    ).toBeInTheDocument();
+    expect(within(intro).getByText("Original title")).toBeInTheDocument();
+    expect(
+      within(intro).getByRole("link", { name: /dragonball-super\.com/ }),
+    ).toHaveAttribute("href", "https://dragonball-super.com/");
+    expect(document.querySelector(".detail-information")).not.toBeInTheDocument();
 
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
@@ -2026,6 +2035,45 @@ describe("Anime Watcher frontend", () => {
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(hero).not.toHaveClass("is-open");
+  });
+
+  it("keeps the star action outside the collapsible introduction on narrow screens", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn().mockImplementation((query) => ({
+        matches: query === "(max-width: 760px)",
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+    installApiMock();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: /This week/i });
+    await user.click(
+      screen.getByRole("link", {
+        name: /龙珠超 比鲁斯 — 第11集\. View anime details/,
+      }),
+    );
+    await screen.findByRole("heading", {
+      name: "龙珠超 比鲁斯",
+      level: 1,
+    });
+
+    const intro = document.getElementById("detail-hero-content");
+    const starButton = screen.getByRole("button", { name: "Star anime" });
+    expect(intro).not.toContainElement(starButton);
+    expect(starButton.closest(".detail-mobile-head")).toBeInTheDocument();
+
+    await user.click(starButton);
+    expect(
+      await screen.findByRole("button", { name: "Starred" }),
+    ).toHaveAttribute("aria-pressed", "true");
   });
 
   it("releases temporary playback cache on page hide and player unmount", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   LoaderCircle,
   Maximize,
@@ -23,6 +23,13 @@ import {
 
 function isHlsSource(src) {
   return /\.m3u8(?:$|[?#])/i.test(String(src || ""));
+}
+
+function isAppleMobileDevice() {
+  if (typeof navigator === "undefined") return false;
+  const userAgent = navigator.userAgent || "";
+  if (/iPhone|iPad|iPod/i.test(userAgent)) return true;
+  return navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
 }
 
 function formatTime(value) {
@@ -183,7 +190,20 @@ export default function SitePlayer({
           setLoading(false);
         }
       };
-      void setupHls();
+      if (
+        isAppleMobileDevice() &&
+        video.canPlayType("application/vnd.apple.mpegurl")
+      ) {
+        // iPhone/iPad Safari can play HLS natively, and native playback is
+        // required for the video's own fullscreen player to work reliably.
+        video.src = src;
+        video.load();
+        if (autoPlay) {
+          video.addEventListener("loadedmetadata", tryAutoPlay, { once: true });
+        }
+      } else {
+        void setupHls();
+      }
     } else {
       video.load();
       if (autoPlay) {
@@ -258,12 +278,12 @@ export default function SitePlayer({
     return () => window.clearTimeout(timer);
   }, [playing, error, loading, controlsTick]);
 
-  function wakeControls() {
+  const wakeControls = useCallback(() => {
     setControlsVisible(true);
     setControlsTick((tick) => tick + 1);
-  }
+  }, []);
 
-  function showNotice(message) {
+  const showNotice = useCallback((message) => {
     setNotice(message);
     if (noticeTimerRef.current) {
       window.clearTimeout(noticeTimerRef.current);
@@ -272,26 +292,97 @@ export default function SitePlayer({
       setNotice("");
       noticeTimerRef.current = null;
     }, 5200);
-  }
+  }, []);
 
-  function rememberProgress(position, duration, { immediate = false } = {}) {
-    if (!progressKey) return;
-    if (!Number.isFinite(position) || position < 0) return;
-    if (!Number.isFinite(duration) || duration <= 0) return;
-    latestProgressRef.current = { key: progressKey, position, duration };
-    const now = Date.now();
-    const last = lastProgressWriteRef.current;
-    if (
-      !immediate &&
-      last.key === progressKey &&
-      now - last.at < 1000 &&
-      Math.floor(last.position) === Math.floor(position)
-    ) {
-      return;
+  const rememberProgress = useCallback(
+    (position, duration, { immediate = false } = {}) => {
+      if (!progressKey) return;
+      if (!Number.isFinite(position) || position < 0) return;
+      if (!Number.isFinite(duration) || duration <= 0) return;
+      latestProgressRef.current = { key: progressKey, position, duration };
+      const now = Date.now();
+      const last = lastProgressWriteRef.current;
+      if (
+        !immediate &&
+        last.key === progressKey &&
+        now - last.at < 1000 &&
+        Math.floor(last.position) === Math.floor(position)
+      ) {
+        return;
+      }
+      lastProgressWriteRef.current = { key: progressKey, position, at: now };
+      persistProgress(progressKey, position, duration);
+    },
+    [progressKey],
+  );
+
+  useEffect(() => {
+    function handleArrowKey(event) {
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.isComposing
+      ) {
+        return;
+      }
+      const key = event.key;
+      if (
+        key !== "ArrowLeft" &&
+        key !== "ArrowRight" &&
+        key !== "ArrowUp" &&
+        key !== "ArrowDown"
+      ) {
+        return;
+      }
+      const video = videoRef.current;
+      if (!video || error) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.matches(
+          "textarea, select, input:not([type='range']), [contenteditable='true']",
+        ) ||
+          target.isContentEditable ||
+          target.closest('[role="dialog"], [aria-modal="true"]'))
+      ) {
+        return;
+      }
+
+      if (key === "ArrowLeft" || key === "ArrowRight") {
+        event.preventDefault();
+        const duration = Number.isFinite(video.duration) ? video.duration : 0;
+        const delta = key === "ArrowRight" ? 10 : -10;
+        const current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+        const next = Math.max(
+          0,
+          Math.min(duration > 0 ? duration : current + delta, current + delta),
+        );
+        video.currentTime = next;
+        setCurrentTime(next);
+        rememberProgress(next, duration, { immediate: true });
+        showNotice(
+          `${delta > 0 ? "Skipped forward" : "Skipped back"} 10 seconds · ${formatTime(next)}`,
+        );
+      } else {
+        event.preventDefault();
+        const current = Number.isFinite(video.volume) ? video.volume : 0;
+        const delta = key === "ArrowUp" ? 0.1 : -0.1;
+        const next =
+          Math.round(Math.min(1, Math.max(0, current + delta)) * 100) / 100;
+        video.volume = next;
+        video.muted = next === 0;
+        setVolume(next);
+        setMuted(next === 0);
+        showNotice(next === 0 ? "Muted" : `Volume ${Math.round(next * 100)}%`);
+      }
+      wakeControls();
     }
-    lastProgressWriteRef.current = { key: progressKey, position, at: now };
-    persistProgress(progressKey, position, duration);
-  }
+
+    document.addEventListener("keydown", handleArrowKey);
+    return () => document.removeEventListener("keydown", handleArrowKey);
+  }, [error, rememberProgress, showNotice, wakeControls]);
 
   function syncBuffered(video) {
     if (!video || !video.buffered || video.buffered.length === 0) return;
@@ -536,16 +627,7 @@ export default function SitePlayer({
       return;
     }
 
-    const enterFallback = () => {
-      if (
-        !root.requestFullscreen &&
-        !root.webkitRequestFullscreen &&
-        video &&
-        typeof video.webkitEnterFullscreen === "function"
-      ) {
-        video.webkitEnterFullscreen();
-        return;
-      }
+    const enterPseudoFullscreen = () => {
       setPseudoFullscreen(true);
       setControlsVisible(true);
       showNotice(
@@ -553,19 +635,72 @@ export default function SitePlayer({
       );
     };
 
+    const requestVideoFullscreen = () => {
+      if (!video || typeof video.webkitEnterFullscreen !== "function") {
+        return false;
+      }
+      try {
+        video.webkitEnterFullscreen();
+      } catch {
+        return false;
+      }
+      // webkitEnterFullscreen can silently do nothing on iOS. If its native
+      // player never opens, fall back to the in-page fullscreen view.
+      window.setTimeout(() => {
+        if (
+          videoRef.current === video &&
+          !video.webkitDisplayingFullscreen &&
+          document.fullscreenElement !== root &&
+          document.webkitFullscreenElement !== root
+        ) {
+          enterPseudoFullscreen();
+        }
+      }, 400);
+      return true;
+    };
+
+    // iPhone Safari only allows the <video> element itself to go fullscreen,
+    // via webkitEnterFullscreen(), and it must be called synchronously from
+    // the tap/click handler. Do this before trying the element Fullscreen API.
+    if (isAppleMobileDevice() && requestVideoFullscreen()) {
+      wakeControls();
+      return;
+    }
+
     const request = root.requestFullscreen || root.webkitRequestFullscreen;
     if (!request) {
-      enterFallback();
+      if (requestVideoFullscreen()) {
+        wakeControls();
+        return;
+      }
+      enterPseudoFullscreen();
       wakeControls();
       return;
     }
     try {
       const result = request.call(root);
+      let fallbackShown = false;
+      const enterFallbackOnce = () => {
+        if (fallbackShown) return;
+        fallbackShown = true;
+        enterPseudoFullscreen();
+      };
       if (result && typeof result.catch === "function") {
-        result.catch(() => enterFallback());
+        result.catch(enterFallbackOnce);
       }
+      // Some webkitRequestFullscreen implementations return undefined and
+      // can fail silently, so check whether fullscreen actually started.
+      window.setTimeout(() => {
+        if (
+          root.isConnected &&
+          document.fullscreenElement !== root &&
+          document.webkitFullscreenElement !== root
+        ) {
+          enterFallbackOnce();
+        }
+      }, 500);
     } catch {
-      enterFallback();
+      enterPseudoFullscreen();
     }
     wakeControls();
   }
@@ -625,7 +760,8 @@ export default function SitePlayer({
         className="site-player__video"
         src={isHls ? undefined : src}
         poster={poster || undefined}
-        title={playerTitle}
+        title={fullscreenActive ? undefined : playerTitle}
+        aria-label={playerTitle}
         preload="metadata"
         playsInline
         autoPlay={autoPlay}

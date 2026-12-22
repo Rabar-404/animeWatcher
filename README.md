@@ -328,6 +328,11 @@ for the next local `HH:00` boundary (including at `HH:00:00` it schedules the
 following hour, never a duplicate run), then runs the three Scrapy spiders
 sequentially in subprocesses. A failure in one spider is logged and does not
 stop the other two, and the thread keeps running for the next hour. The
+scheduler only reports a spider as succeeded when it produced a fresh,
+non-empty JSON export. Empty crawls (`FEED_STORE_EMPTY = False`) leave the
+last good JSON/CSV snapshots untouched, so a temporary upstream page change
+never blanks the weekly list or the footer source link.
+The
 scheduler is started by `backend.server` by default and stopped cleanly when
 the server closes; `--no-hourly-snapshots` opts out.
 
@@ -546,7 +551,8 @@ direct loads and refreshes. The page includes:
 
 - cover, title, synopsis, update day, latest episode, and source count;
 - full scraped information such as region, type, original title, creator,
-  studio, first-airing date, genres, tags, and official website;
+  studio, first-airing date, genres, tags, and official website, shown as
+  the **About this anime** grid inside the introduction hero;
 - a **Video source** picker with source badge and per-source episode count;
 - an **Episodes** picker with a play button and a download checkbox for every
   episode available on the selected source;
@@ -558,11 +564,12 @@ direct loads and refreshes. The page includes:
   grid (12 real recommendations from the source page where available), with
   in-app navigation to each linked anime’s detail page;
 - on responsive screens (`≤760px`) the watch layout puts the **video first** and
-  moves the poster, title, synopsis, facts, and actions into a collapsible
-  **Anime info — Introduction** panel directly below the
+  moves the poster, title, synopsis, About this anime metadata, facts, and
+  actions into a collapsible **Anime info — Introduction** panel directly below the
   video; it starts collapsed, uses `aria-expanded`/`aria-controls`, and sits
-  above the video-source/episode picker. Desktop keeps the original poster-left
-  hero above the player;
+  above the video-source/episode picker. The **Star anime** action stays in
+  the panel header next to the toggle so it remains available without
+  expanding. Desktop keeps the original poster-left hero above the player;
 - a star button and a link to the original source page.
 
 Switching the source replaces the episode list with only that source's
@@ -578,8 +585,9 @@ updates the player in place. Browser Back/Forward and the breadcrumb/header
   route remains only for API compatibility.
 - **Video engine:** the backend resolves a direct HLS/MP4 URL. HLS playback is
   handled by a lazily loaded `hls.js/light` chunk, with native HLS fallback on
-  Safari-style browsers. MP4 sources use the same `<video>` element inside the
-  custom control layer.
+  Safari-style browsers. On iPhone and iPad, HLS is played natively so the
+  video's own fullscreen player is available. MP4 sources use the same
+  `<video>` element inside the custom control layer.
 - **Reliable media proxy:** `/stream` also returns a signed same-origin
   `playback_url` through `/api/stream/proxy`. The backend fetches upstream
   media with the configured user agent and resolved referer, rewrites master
@@ -589,9 +597,15 @@ updates the player in place. Browser Back/Forward and the breadcrumb/header
 - **SitePlayer controls:** large center play action, bottom play/pause, seek
   timeline with buffered/played states, mute and volume, time display,
   fullscreen (with a CSS in-page fallback and visible notice when native
-  fullscreen is blocked by the browser or an embedding frame), auto-hiding
+  fullscreen is blocked by the browser or an embedding frame; on iPhone/iPad
+  the fullscreen button calls the video's native `webkitEnterFullscreen`
+  player synchronously from the tap, and falls back to the in-page view if
+  that does not open), auto-hiding
   controls while playing, loading spinner, and
-  user-facing error + **Try again** recovery. Both the detail page and the
+  user-facing error + **Try again** recovery. The arrow keys seek back or
+  forward 10 seconds (left/right) and lower or raise the volume by 10%
+  (down/up), with on-screen feedback; text fields, dialogs, and modified
+  key combinations keep their normal behavior. Both the detail page and the
   Downloaded page use this same player.
 - **Resume where you left off:** SitePlayer saves playback progress per anime +
   episode in `localStorage` under `anime-watcher-watch-progress` (shared by
@@ -898,14 +912,15 @@ npm --prefix frontend run lint
 npm --prefix frontend run build
 ```
 
-**90 Vitest + Testing Library tests** cover catalog helpers, theme helpers,
+**97 Vitest + Testing Library tests** cover catalog helpers, theme helpers,
 watch-progress storage and resume rules, watch-history storage (including the
 100-record cap, dedupe/move-to-front, progress updates, corrupt and blocked
 storage), the watch-history page and deep-link continuation, the custom
 **SitePlayer**
 (play/pause, seeking, volume/mute, center play, fullscreen +
-blocked-fullscreen fallback, media errors, HLS recovery/retry, saving and
-restoring an episode position), the daily recommendations page, the full
+blocked-fullscreen fallback, iPhone native fullscreen/HLS paths, media errors, HLS recovery/retry, saving and
+restoring an episode position, and arrow-key seeking/volume shortcuts), the
+daily recommendations page, the full
 catalog page, and the full App:
 loading, day/search filtering, error/retry, starring/unstarring, toast
 messages, the library drawer, download progress, failed-job retry, settings,
@@ -1143,14 +1158,14 @@ screenshots/                   # Verified UI previews
 - Responsive watch-page verification:
   - On live `/anime/20260336` at 390px and 700px the order was player →
     collapsed **Anime info — Introduction** panel →
-    video-source/episode picker → information/related sections. The toggle
-    reported `aria-expanded=false` and the poster/title/synopsis content was
-    `display:none`.
-  - Clicking the toggle expanded the poster, title, synopsis, facts, and
-    actions between the player and the selection panel, then clicking again
-    collapsed it. Desktop 1440px kept the toggle hidden and the original
-    poster-left hero above the player; mobile/tablet had 0px overflow and no
-    console errors.
+    video-source/episode picker → related sections. The toggle reported
+    `aria-expanded=false` and the poster/title/synopsis/About this anime
+    content was `display:none`.
+  - Clicking the toggle expanded the poster, title, synopsis, About this
+    anime metadata, facts, and actions between the player and the selection
+    panel, then clicking again collapsed it. Desktop 1440px kept the toggle
+    hidden and the original poster-left hero above the player; mobile/tablet
+    had 0px overflow and no console errors.
 - VIP default-source verification:
   - After switching `preferred_source_order` to
     `[1, 4, 5, 2, 3, 6]`, `/api/anime/20260336` returned

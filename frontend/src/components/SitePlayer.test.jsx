@@ -142,6 +142,100 @@ describe("SitePlayer", () => {
     expect(volume.value).toBe("0.35");
   });
 
+  it("seeks 10 seconds with the left and right arrows and clamps to the video bounds", async () => {
+    const user = userEvent.setup();
+    render(
+      <SitePlayer
+        src="https://cdn.test/video.mp4"
+        title="Arrow seek test"
+      />,
+    );
+    const video = screen.getByTitle("Watch Arrow seek test");
+    setVideoDuration(video, 25);
+    fireEvent.loadedMetadata(video);
+    fireEvent.loadedData(video);
+
+    await user.keyboard("{ArrowRight}");
+    expect(video.currentTime).toBe(10);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Skipped forward 10 seconds · 0:10",
+    );
+
+    screen.getByRole("slider", { name: "Seek" }).focus();
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    expect(video.currentTime).toBe(25);
+
+    await user.keyboard("{ArrowLeft}");
+    expect(video.currentTime).toBe(15);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Skipped back 10 seconds · 0:15",
+    );
+
+    await user.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}");
+    expect(video.currentTime).toBe(0);
+  });
+
+  it("changes volume by 10% with the up and down arrows and mutes at zero", async () => {
+    const user = userEvent.setup();
+    render(
+      <SitePlayer
+        src="https://cdn.test/video.mp4"
+        title="Arrow volume test"
+      />,
+    );
+    const video = screen.getByTitle("Watch Arrow volume test");
+    fireEvent.loadedData(video);
+
+    await user.keyboard("{ArrowDown}");
+    expect(video.volume).toBeCloseTo(0.9);
+    expect(screen.getByRole("status")).toHaveTextContent("Volume 90%");
+
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(video.volume).toBe(0);
+    expect(video.muted).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "Unmute" }),
+    ).toBeInTheDocument();
+
+    await user.keyboard("{ArrowUp}");
+    expect(video.volume).toBeCloseTo(0.1);
+    expect(video.muted).toBe(false);
+    expect(screen.getByRole("status")).toHaveTextContent("Volume 10%");
+
+    await user.keyboard(
+      "{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}",
+    );
+    expect(video.volume).toBe(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Volume 100%");
+  });
+
+  it("ignores arrow shortcuts while typing or when a modifier key is held", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <SitePlayer
+          src="https://cdn.test/video.mp4"
+          title="Arrow guard test"
+        />
+        <input aria-label="Note" />
+      </>,
+    );
+    const video = screen.getByTitle("Watch Arrow guard test");
+    setVideoDuration(video, 120);
+    fireEvent.loadedMetadata(video);
+    fireEvent.loadedData(video);
+
+    await user.click(screen.getByRole("textbox", { name: "Note" }));
+    await user.keyboard("{ArrowRight}{ArrowUp}");
+    expect(video.currentTime).toBe(0);
+    expect(video.volume).toBe(1);
+
+    await user.keyboard("{Control>}{ArrowRight}{/Control}");
+    await user.keyboard("{Alt>}{ArrowDown}{/Alt}");
+    expect(video.currentTime).toBe(0);
+    expect(video.volume).toBe(1);
+  });
+
   it("offers a large center play action and fullscreen control", async () => {
     const user = userEvent.setup();
     const { container } = render(
@@ -201,6 +295,97 @@ describe("SitePlayer", () => {
       screen.getByRole("button", { name: "Enter fullscreen" }),
     ).toBeInTheDocument();
     expect(document.body.style.overflow).toBe("");
+  });
+
+  it("hides the video hover tooltip in fullscreen and restores it afterwards", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <SitePlayer src="https://cdn.test/video.mp4" title="Tooltip Anime — 第01集" />,
+    );
+    const video = screen.getByTitle("Watch Tooltip Anime — 第01集");
+    fireEvent.loadedData(video);
+    const player = container.querySelector(".site-player");
+    player.requestFullscreen = vi
+      .fn()
+      .mockRejectedValue(new Error("Fullscreen blocked by framing policy"));
+
+    await user.click(
+      screen.getByRole("button", { name: "Enter fullscreen" }),
+    );
+    await waitFor(() =>
+      expect(player).toHaveClass("is-pseudo-fullscreen"),
+    );
+    expect(video).not.toHaveAttribute("title");
+    expect(video).toHaveAttribute(
+      "aria-label",
+      "Watch Tooltip Anime — 第01集",
+    );
+
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(player).not.toHaveClass("is-pseudo-fullscreen"),
+    );
+    expect(video).toHaveAttribute(
+      "title",
+      "Watch Tooltip Anime — 第01集",
+    );
+  });
+
+  it("uses the native video fullscreen API directly on iPhone", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    );
+    const user = userEvent.setup();
+    const { container } = render(
+      <SitePlayer src="https://cdn.test/video.mp4" title="iPhone fullscreen" />,
+    );
+    const video = screen.getByTitle("Watch iPhone fullscreen");
+    fireEvent.loadedData(video);
+    const player = container.querySelector(".site-player");
+    const enterFullscreen = vi.fn(() => {
+      Object.defineProperty(video, "webkitDisplayingFullscreen", {
+        configurable: true,
+        value: true,
+      });
+      fireEvent(video, new Event("webkitbeginfullscreen"));
+    });
+    Object.defineProperty(video, "webkitEnterFullscreen", {
+      configurable: true,
+      value: enterFullscreen,
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "Enter fullscreen" }),
+    );
+
+    expect(enterFullscreen).toHaveBeenCalledTimes(1);
+    expect(player).toHaveClass("is-fullscreen");
+    expect(
+      screen.getByRole("button", { name: "Exit fullscreen" }),
+    ).toBeInTheDocument();
+  });
+
+  it("uses native HLS playback on iPhone instead of hls.js", () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    );
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue(
+      "maybe",
+    );
+
+    render(
+      <SitePlayer
+        src="https://cdn.test/master.m3u8?token=abc"
+        title="iPhone HLS"
+      />,
+    );
+
+    const video = screen.getByTitle("Watch iPhone HLS");
+    expect(video).toHaveAttribute(
+      "src",
+      "https://cdn.test/master.m3u8?token=abc",
+    );
+    expect(hlsInstances).toHaveLength(0);
   });
 
   it("shows a media error with a retry action", async () => {

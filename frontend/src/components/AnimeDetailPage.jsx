@@ -48,6 +48,33 @@ function isPlainLeftClick(event) {
   );
 }
 
+function useMediaQuery(query) {
+  const [matches, setMatches] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return false;
+    }
+    return window.matchMedia(query).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return undefined;
+    const mediaQuery = window.matchMedia(query);
+    const update = () => setMatches(mediaQuery.matches);
+    update();
+    if (typeof mediaQuery.addEventListener === "function") {
+      mediaQuery.addEventListener("change", update);
+      return () => mediaQuery.removeEventListener("change", update);
+    }
+    if (typeof mediaQuery.addListener === "function") {
+      mediaQuery.addListener(update);
+      return () => mediaQuery.removeListener(update);
+    }
+    return undefined;
+  }, [query]);
+
+  return matches;
+}
+
 function chooseInitialSelection(
   sources,
   defaultSourceId,
@@ -145,6 +172,33 @@ function DetailError({ message, onRetry, onGoHome }) {
   );
 }
 
+function StarButton({ starred, busy, onClick, className = "" }) {
+  return (
+    <button
+      type="button"
+      className={`detail-star-button${starred ? " is-starred" : ""}${className ? ` ${className}` : ""}`}
+      aria-pressed={starred}
+      disabled={busy}
+      onClick={onClick}
+    >
+      {busy ? (
+        <LoaderCircle
+          className="spin-icon"
+          size={17}
+          aria-hidden="true"
+        />
+      ) : (
+        <Star
+          size={17}
+          fill={starred ? "currentColor" : "none"}
+          aria-hidden="true"
+        />
+      )}
+      {starred ? "Starred" : "Star anime"}
+    </button>
+  );
+}
+
 export default function AnimeDetailPage({
   animeId,
   initialEpisode = null,
@@ -178,6 +232,7 @@ export default function AnimeDetailPage({
   const [downloading, setDownloading] = useState(false);
   const [downloadNotice, setDownloadNotice] = useState(null);
   const [mobileInfoOpen, setMobileInfoOpen] = useState(false);
+  const mobileIntroLayout = useMediaQuery("(max-width: 760px)");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -534,24 +589,40 @@ export default function AnimeDetailPage({
         </nav>
 
         <header className={`detail-hero${mobileInfoOpen ? " is-open" : ""}`}>
-          <button
-            type="button"
-            className="detail-mobile-toggle"
-            aria-expanded={mobileInfoOpen}
-            aria-controls="detail-hero-content"
-            onClick={() => setMobileInfoOpen((open) => !open)}
-          >
-            <span className="detail-mobile-toggle__icon" aria-hidden="true">
-              <ChevronDown size={17} />
-            </span>
-            <span className="detail-mobile-toggle__text">
-              <span className="detail-mobile-toggle__kicker">Anime info</span>
-              <span className="detail-mobile-toggle__label">
-                Introduction
+          <div className="detail-mobile-head">
+            <button
+              type="button"
+              className="detail-mobile-toggle"
+              aria-expanded={mobileInfoOpen}
+              aria-controls="detail-hero-content"
+              onClick={() => setMobileInfoOpen((open) => !open)}
+            >
+              <span className="detail-mobile-toggle__icon" aria-hidden="true">
+                <ChevronDown size={17} />
               </span>
-            </span>
-          </button>
-          <div className="detail-hero__content" id="detail-hero-content">
+              <span className="detail-mobile-toggle__text">
+                <span className="detail-mobile-toggle__kicker">Anime info</span>
+                <span className="detail-mobile-toggle__label">
+                  Introduction
+                </span>
+              </span>
+            </button>
+            {mobileIntroLayout && (
+              <StarButton
+                starred={starred}
+                busy={starBusy}
+                className="detail-star-button--mobile"
+                onClick={() =>
+                  onToggleStar({
+                    detail_url: anime.detail_url,
+                    title: anime.title,
+                  })
+                }
+              />
+            )}
+          </div>
+          <div className="detail-hero__collapse" id="detail-hero-content">
+          <div className="detail-hero__content">
             <div className="detail-poster">
               <Poster
                 item={anime}
@@ -575,6 +646,47 @@ export default function AnimeDetailPage({
               {anime.description ||
                 "No synopsis is listed for this title yet. Pick a source and episode below to start watching."}
             </p>
+            <section
+              className="detail-about"
+              aria-labelledby="about-this-anime"
+            >
+              <div className="detail-section-head">
+                <p className="detail-eyebrow">Information</p>
+                <h2 id="about-this-anime">About this anime</h2>
+              </div>
+              {metadataEntries.length > 0 ? (
+                <dl className="detail-meta-grid">
+                  {metadataEntries.map(([label, value]) => {
+                    const isUrl = /^https?:\/\//i.test(value);
+                    return (
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>
+                          {isUrl ? (
+                            <a
+                              href={value}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {stripProtocol(value)}
+                              <ArrowUpRight size={12} aria-hidden="true" />
+                            </a>
+                          ) : (
+                            value
+                          )}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              ) : (
+                <p className="detail-empty-meta">
+                  No extra metadata is listed for this title. The synopsis,
+                  sources, and episodes are everything the weekly index
+                  provides.
+                </p>
+              )}
+            </section>
             <div className="detail-facts">
               <span>
                 <strong>{sources.length}</strong> video sources
@@ -588,33 +700,18 @@ export default function AnimeDetailPage({
               {anime.scraped_at && <span>Indexed {snapshot.date}</span>}
             </div>
             <div className="detail-actions">
-              <button
-                type="button"
-                className={`detail-star-button${starred ? " is-starred" : ""}`}
-                aria-pressed={starred}
-                disabled={starBusy}
-                onClick={() =>
-                  onToggleStar({
-                    detail_url: anime.detail_url,
-                    title: anime.title,
-                  })
-                }
-              >
-                {starBusy ? (
-                  <LoaderCircle
-                    className="spin-icon"
-                    size={17}
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Star
-                    size={17}
-                    fill={starred ? "currentColor" : "none"}
-                    aria-hidden="true"
-                  />
-                )}
-                {starred ? "Starred" : "Star anime"}
-              </button>
+              {!mobileIntroLayout && (
+                <StarButton
+                  starred={starred}
+                  busy={starBusy}
+                  onClick={() =>
+                    onToggleStar({
+                      detail_url: anime.detail_url,
+                      title: anime.title,
+                    })
+                  }
+                />
+              )}
               <a
                 className="detail-source-link"
                 href={anime.detail_url}
@@ -626,6 +723,7 @@ export default function AnimeDetailPage({
               </a>
             </div>
             </div>
+          </div>
           </div>
         </header>
 
@@ -886,47 +984,6 @@ export default function AnimeDetailPage({
               )}
             </div>
           </aside>
-        </section>
-
-        <section
-          className="detail-information"
-          aria-labelledby="about-this-anime"
-        >
-          <div className="detail-section-head">
-            <p className="detail-eyebrow">Information</p>
-            <h2 id="about-this-anime">About this anime</h2>
-          </div>
-          {metadataEntries.length > 0 ? (
-            <dl className="detail-meta-grid">
-              {metadataEntries.map(([label, value]) => {
-                const isUrl = /^https?:\/\//i.test(value);
-                return (
-                  <div key={label}>
-                    <dt>{label}</dt>
-                    <dd>
-                      {isUrl ? (
-                        <a
-                          href={value}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          {stripProtocol(value)}
-                          <ArrowUpRight size={12} aria-hidden="true" />
-                        </a>
-                      ) : (
-                        value
-                      )}
-                    </dd>
-                  </div>
-                );
-              })}
-            </dl>
-          ) : (
-            <p className="detail-empty-meta">
-              No extra metadata is listed for this title. The synopsis, sources,
-              and episodes are everything the weekly index provides.
-            </p>
-          )}
         </section>
 
         {(relatedAnimes.length > 0 || recommendedAnimes.length > 0) && (

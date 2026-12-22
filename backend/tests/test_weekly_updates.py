@@ -9,6 +9,7 @@ from scrapy.exceptions import CloseSpider
 from scrapy.http import HtmlResponse, Request
 
 from backend.anime_watcher.items import AnimeItem
+from backend.anime_watcher import settings as spider_settings
 from backend.anime_watcher.spiders.weekly_updates import (
     GITHUB_PAGE_URL,
     WeeklyUpdatesSpider,
@@ -33,6 +34,9 @@ def html_response(
 
 
 class HelperTests(unittest.TestCase):
+    def test_empty_crawls_do_not_overwrite_existing_exports(self):
+        self.assertFalse(spider_settings.FEED_STORE_EMPTY)
+
     def test_clean_text(self):
         self.assertEqual(clean_text("  第11集 \n\t (完结)  "), "第11集 (完结)")
         self.assertEqual(clean_text(None), "")

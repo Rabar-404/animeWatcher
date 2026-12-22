@@ -36,6 +36,11 @@ AUTOTHROTTLE_TARGET_CONCURRENCY = 1.0
 COOKIES_ENABLED = False
 TELNETCONSOLE_ENABLED = False
 FEED_EXPORT_ENCODING = "utf-8"
+# A crawl that finds no usable items (for example a temporary upstream page
+# change or empty response) must not truncate the last good export. Scrapy
+# only opens the feed files lazily on the first item, so with this disabled
+# the existing JSON/CSV snapshots stay intact until a non-empty crawl lands.
+FEED_STORE_EMPTY = False
 
 # Keep output column order stable in both JSON and CSV.
 FEED_EXPORT_FIELDS = [

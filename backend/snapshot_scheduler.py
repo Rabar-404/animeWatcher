@@ -9,10 +9,12 @@ snapshots appear immediately without restarting.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -21,6 +23,11 @@ BACKEND_ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = BACKEND_ROOT.parent
 DEFAULT_SNAPSHOT_LOG = BACKEND_ROOT / "data" / "snapshot_refresh.log"
 SNAPSHOT_SPIDERS = ("weekly_updates", "recommendations", "catalog")
+SNAPSHOT_EXPORTS = {
+    "weekly_updates": Path("backend/data/weekly_anime.json"),
+    "recommendations": Path("backend/data/recommend_anime.json"),
+    "catalog": Path("backend/data/catalog_anime.json"),
+}
 
 
 def seconds_until_next_hour(now: datetime | None = None) -> float:
@@ -160,6 +167,7 @@ class SnapshotScheduler:
         )
         try:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            started_ns = time.time_ns()
             with self.log_path.open("a", encoding="utf-8") as log_file:
                 log_file.write(
                     f"\n[{datetime.now().isoformat(timespec='seconds')}] "
@@ -176,10 +184,32 @@ class SnapshotScheduler:
                     timeout=self.spider_timeout_seconds,
                     check=False,
                 )
-            return completed.returncode == 0
+            if completed.returncode != 0:
+                return False
+            if not self._export_is_fresh(spider, started_ns):
+                self._write_log(
+                    f"[{spider}] finished without a fresh non-empty export; "
+                    "keeping the previous snapshot"
+                )
+                return False
+            return True
         except (OSError, subprocess.SubprocessError) as exc:
             self._write_log(f"[{spider}] could not run spider: {exc}")
             return False
+
+    def _export_is_fresh(self, spider: str, started_ns: int) -> bool:
+        """Check that the crawl replaced its export with a non-empty snapshot."""
+        relative_path = SNAPSHOT_EXPORTS.get(spider)
+        if relative_path is None:
+            return True
+        path = self.project_root / relative_path
+        try:
+            if path.stat().st_mtime_ns < started_ns:
+                return False
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(payload, list) and bool(payload)
 
     def _write_log(self, message: str) -> None:
         try:

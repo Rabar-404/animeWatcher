@@ -116,10 +116,17 @@ class SnapshotSchedulerTests(unittest.TestCase):
     def test_default_runner_invokes_scrapy_subprocess_in_project_root(self):
         root = Path(self.temp_dir.name)
         fake_completed = mock.Mock(returncode=0)
+
+        def fake_run(*args, **kwargs):
+            output = root / "backend" / "data" / "catalog_anime.json"
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text('[{"title": "Fresh catalog item"}]', encoding="utf-8")
+            return fake_completed
+
         with mock.patch.dict(os.environ, {}, clear=True):
             with mock.patch(
                 "backend.snapshot_scheduler.subprocess.run",
-                return_value=fake_completed,
+                side_effect=fake_run,
             ) as run:
                 scheduler = SnapshotScheduler(
                     project_root=root, log_path=self.log_path
@@ -140,6 +147,50 @@ class SnapshotSchedulerTests(unittest.TestCase):
         self.assertEqual(kwargs["timeout"], 1800)
         log_text = self.log_path.read_text(encoding="utf-8")
         self.assertIn("Starting hourly snapshot spider: catalog", log_text)
+
+    def test_default_runner_rejects_a_crawl_without_a_fresh_export(self):
+        root = Path(self.temp_dir.name)
+        output = root / "backend" / "data" / "weekly_anime.json"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text('[{"title": "Previous good snapshot"}]', encoding="utf-8")
+        old_time = output.stat().st_mtime_ns - 60_000_000_000
+        os.utime(output, ns=(old_time, old_time))
+
+        with mock.patch(
+            "backend.snapshot_scheduler.subprocess.run",
+            return_value=mock.Mock(returncode=0),
+        ):
+            scheduler = SnapshotScheduler(
+                project_root=root, log_path=self.log_path
+            )
+            self.assertFalse(scheduler._run_spider("weekly_updates"))
+
+        self.assertIn(
+            "Previous good snapshot",
+            output.read_text(encoding="utf-8"),
+        )
+        self.assertIn(
+            "without a fresh non-empty export",
+            self.log_path.read_text(encoding="utf-8"),
+        )
+
+    def test_default_runner_rejects_a_fresh_but_empty_export(self):
+        root = Path(self.temp_dir.name)
+        output = root / "backend" / "data" / "weekly_anime.json"
+        output.parent.mkdir(parents=True, exist_ok=True)
+
+        def fake_run(*args, **kwargs):
+            output.write_text("[]", encoding="utf-8")
+            return mock.Mock(returncode=0)
+
+        with mock.patch(
+            "backend.snapshot_scheduler.subprocess.run",
+            side_effect=fake_run,
+        ):
+            scheduler = SnapshotScheduler(
+                project_root=root, log_path=self.log_path
+            )
+            self.assertFalse(scheduler._run_spider("weekly_updates"))
 
     def test_default_runner_reports_failed_exit_and_timeout(self):
         with mock.patch(
